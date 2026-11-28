@@ -12,8 +12,8 @@ import stui.core.style.Style
 import stui.core.widget.StatefulWidget
 import stui.unicode.Graphemes
 
-/** A single-line text field (M3e, issue 37) over a [[TextInputState]], the first widget that owns a caret. Editing is by extended
-  * grapheme cluster ([[TextInputState]]), and the caret column counts display width, so the caret after `한` sits two columns along.
+/** A single-line text field (M3e, issue 37) over a [[TextInputState]], the first widget that owns a caret. The caret moves and
+  * Delete removes by extended grapheme cluster, and Backspace removes what was typed last ([[TextInputState]]), and the caret column counts display width, so the caret after `한` sits two columns along.
   *
   * The caret is the whole terminal-side input-method contract (design doc decision D19): the input method is a client of the terminal
   * emulator, which paints the preedit at the hardware cursor and sends only the committed text, so placing the cursor in the right

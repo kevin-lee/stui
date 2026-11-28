@@ -7,7 +7,7 @@ import refined4s.types.numeric.{NonNegInt, PosInt}
 import stui.app.{AppEnv, Simulator}
 import stui.core.buffer.Buffer
 import stui.core.capability.Capabilities
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier, KeyModifiers, MouseEvent, MouseEventKind}
+import stui.core.event.{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifiers, MouseEvent, MouseEventKind}
 import stui.core.frame.Frame
 import stui.core.geometry.{Position, Rect, Size}
 import stui.core.spi.ScreenMode
@@ -141,6 +141,18 @@ object DemoSimulationSpec extends Properties {
       "Ctrl+Shift+C (the kitty protocol's upper-case C with Shift and Control) exits with interrupted",
       lastOf(run(env, events(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift, KeyModifier.Control))))))(s =>
         Assertions.eqv(s.model.exit, "interrupted".some)
+      ),
+    ),
+    example(
+      "a plain c or C does not exit",
+      lastOf(run(env, events(char('c')), events(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift))))))(s =>
+        Result.all(List(Assertions.eqv(s.model.exit, none[String]), Result.assert(!s.exit).log("exit")))
+      ),
+    ),
+    example(
+      "a released Ctrl+C does not exit",
+      lastOf(run(env, events(Event.key(KeyEvent.of(KeyCode.Char('c'), KeyModifiers(KeyModifier.Control), KeyEventKind.Release)))))(s =>
+        Assertions.eqv(s.model.exit, none[String])
       ),
     ),
     example("inline mode has no log pane and keeps the focus on the page", testInline),

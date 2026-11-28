@@ -18,17 +18,19 @@ import scala.util.Try
   */
 object PlatformListingSpec extends Properties {
 
-  /* the fixture: a directory, a five-byte file, a link to each, and a broken link, built and checked inside one `Try` and removed
-   * afterwards even when building or checking throws */
+  /* the fixture: a directory, a five-byte file, a link to each, a broken link, and two links that point at each other (a loop),
+   * built and checked inside one `Try` and removed afterwards even when building or checking throws */
   private def withFixture(check: Path => Result): Result = {
     val root    = NioFiles.createTempDirectory("stui-listing")
-    val paths   = List("ld", "lf", "broken", "f.txt", "sub").map(name => root.resolve(name))
+    val paths   = List("ld", "lf", "broken", "loop1", "loop2", "f.txt", "sub").map(name => root.resolve(name))
     val result  = Try {
       NioFiles.createDirectory(root.resolve("sub")): Unit
       NioFiles.write(root.resolve("f.txt"), "hello".getBytes("UTF-8")): Unit
       NioFiles.createSymbolicLink(root.resolve("ld"), root.resolve("sub")): Unit
       NioFiles.createSymbolicLink(root.resolve("lf"), root.resolve("f.txt")): Unit
       NioFiles.createSymbolicLink(root.resolve("broken"), root.resolve("nope")): Unit
+      NioFiles.createSymbolicLink(root.resolve("loop1"), root.resolve("loop2")): Unit
+      NioFiles.createSymbolicLink(root.resolve("loop2"), root.resolve("loop1")): Unit
       check(root)
     }
     val cleaned = Try((root :: paths.reverse).reverse.foreach(path => NioFiles.deleteIfExists(path): Unit))
@@ -52,6 +54,8 @@ object PlatformListingSpec extends Properties {
             Entry("broken", EntryKind.Other, 0L),
             Entry("f.txt", EntryKind.File, 5L),
             Entry("lf", EntryKind.File, 5L),
+            Entry("loop1", EntryKind.Other, 0L),
+            Entry("loop2", EntryKind.Other, 0L),
           ).asRight[String],
         )
       ),
@@ -69,11 +73,29 @@ object PlatformListingSpec extends Properties {
       ),
     ),
     example(
+      "a link loop is an error with the reason before the path",
+      withFixture(root =>
+        Platform.listing(root.resolve("loop1").toString) match {
+          case Left(message) =>
+            val path = root.resolve("loop1").toString
+            Result
+              .assert(message.endsWith(s"): $path") && message.indexOf(" (") > 0)
+              .log(message)
+          case Right(entries) => Result.failure.log(s"listed a link loop: ${entries.show}")
+        }
+      ),
+    ),
+    example(
       "the error text names the exception class, the file, and the reason",
       Result.all(
         List(
           Assertions.eqv(Platform.messageOf(new FileSystemException("/a/b", "", "busy")), "FileSystemException (busy): /a/b"),
           Assertions.eqv(Platform.messageOf(new IOException("loop")), "IOException: loop"),
+          Assertions.eqv(
+            Platform.messageOf(new IOException("Operation on file /a/b failed: Too many levels of symbolic links")),
+            "IOException (Too many levels of symbolic links): /a/b",
+          ),
+          Assertions.eqv(Platform.messageOf(new IOException()), "IOException"),
         )
       ),
     ),
