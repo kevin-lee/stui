@@ -8,6 +8,7 @@ import stui.core.event.{KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifie
 import stui.testkit.Assertions
 import stui.testkit.gen.NastyGens
 import stui.unicode.Graphemes
+import stui.unicode.internal.CodePointProperties
 import stui.widgets.TextInputState.*
 import stui.widgets.gen.WidgetGens
 
@@ -469,7 +470,7 @@ object TextInputStateSpec extends Properties {
       ),
     ),
     property(
-      "Backspace on a boundary removes the whole previous cluster or exactly its last code point",
+      "Backspace on a boundary removes the whole previous cluster, exactly its last code point, or what follows its prepended marks",
       for {
         text  <- joinText.forAll
         index <- Gen.int(Range.linear(1, 20)).forAll
@@ -484,7 +485,11 @@ object TextInputStateSpec extends Properties {
           val result    = TextInputState(text, NonNegInt.from(at).getOrElse(nn(0)), nn(0)).deleteBackward.text
           val whole     = text.substring(0, bounds(i - 1)) + text.substring(at)
           val one       = text.substring(0, lastPoint) + text.substring(at)
-          Result.assert(result === whole || result === one).log(s"text ${hex(text)} caret ${at.toString}: ${hex(result)}")
+          val prepends  = prependRunEnd(text, bounds(i - 1), lastPoint)
+          val marked    = text.substring(0, prepends) + text.substring(at)
+          Result
+            .assert(result === whole || result === one || result === marked)
+            .log(s"text ${hex(text)} caret ${at.toString}: ${hex(result)}")
         }
       },
     ),
@@ -518,6 +523,29 @@ object TextInputStateSpec extends Properties {
       Assertions.eqv(TextInputState.of("ab").moveLeft.onKey(ctrl('K')), none[TextInputState]),
     ),
     example(
+      "Backspace after a prepended mark removes everything after the mark run, and an extension typed after it alone",
+      Result.all(
+        List(
+          (cps(0x0600, 0x2764, 0xfe0f), cps(0x0600)),
+          (cps(0x0600, 0x1f1f0, 0x1f1f7), cps(0x0600)),
+          (cps(0x0600, 0x1f44d, 0x1f3fd), cps(0x0600)),
+          (cps(0x0600, 0x0600, 0x61), cps(0x0600, 0x0600)),
+          (cps(0x0600, 0x0600), cps(0x0600)),
+        ).map { case (text, kept) => Assertions.eqv(TextInputState.of(text).deleteBackward, TextInputState.of(kept)).log(hex(text)) } ++
+          List(
+            Assertions.eqv(TextInputState.of(cps(0x0600, 0x61)).insert(cps(0x0301)).deleteBackward, TextInputState.of(cps(0x0600, 0x61)))
+          )
+      ),
+    ),
+    example(
+      "an emoji part from either end of each of its ranges goes whole with its base",
+      Result.all(
+        List(0xfe00, 0xfe0e, 0xfe0f, 0xe0100, 0xe01ef, 0x1f3fb, 0x1f3ff, 0x20e3, 0xe0020, 0xe007f).map { part =>
+          Assertions.eqv(TextInputState.of(cps(0x2764)).insert(cps(part)).deleteBackward, TextInputState.empty).log(f"U+$part%04X")
+        }
+      ),
+    ),
+    example(
       "moveLeft and moveRight from an out-of-range caret clamp first",
       Result.all(
         List(
@@ -527,6 +555,12 @@ object TextInputStateSpec extends Properties {
       ),
     ),
   )
+
+  /** The end of the run of prepended marks from `from`, never past `limit` (the oracle of decision C7). */
+  @scala.annotation.tailrec
+  private def prependRunEnd(text: String, from: Int, limit: Int): Int =
+    if (from >= limit || CodePointProperties.graphemeClusterBreak(text.codePointAt(from)) =!= CodePointProperties.Gcb.Prepend) from
+    else prependRunEnd(text, from + Character.charCount(text.codePointAt(from)), limit)
 
   /** UTF-16 units in hex, so a failing log with a lone surrogate prints cleanly. */
   private def hex(s: String): String = s.map(c => f"${c.toInt}%04X").mkString(" ")

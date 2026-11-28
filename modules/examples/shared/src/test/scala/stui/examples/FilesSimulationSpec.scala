@@ -285,7 +285,7 @@ object FilesSimulationSpec extends Properties {
       ),
     ),
     property(
-      "the final directory, selection, and preview do not depend on how keys fall into batches",
+      "the final directory, selection, preview, and error do not depend on how keys fall into batches, from startup on",
       for {
         keys  <- Gen
                    .element1(
@@ -297,25 +297,27 @@ object FilesSimulationSpec extends Properties {
                      key(KeyCode.Backspace),
                      key(KeyCode.Char('r')),
                    )
-                   .list(Range.linear(0, 12))
+                   .list(Range.linear(0, 30))
                    .forAll
-        sizes <- Gen.int(Range.linear(1, 4)).list(Range.linear(1, 12)).forAll
+        sizes <- Gen.int(Range.linear(1, 6)).list(Range.linear(1, 30)).forAll
       } yield {
         /* the keys split into consecutive batches of the generated sizes, the rest as one last batch */
-        def batches(all: List[Event], sizes: List[Int]): List[Vector[Event]]                      = {
+        def batches(all: List[Event], sizes: List[Int]): List[Vector[Event]]                                      = {
           val starts = sizes.scanLeft(0)(_ + _).takeWhile(_ < all.length).toVector
           starts.zip(starts.drop(1) :+ all.length).map { case (from, until) => all.slice(from, until).toVector }.toList
         }
-        def ending(groups: List[Vector[Event]]): Option[(String, Option[String], Vector[String])] =
+        /* the first batch goes in before the first listing lands, so the keys typed at startup are part of the property */
+        def ending(groups: List[Vector[Event]]): Option[(String, Option[String], Vector[String], Option[String])] = {
+          val steps = groups match {
+            case first :: rest =>
+              Simulator.Step.events(first*) +: Simulator.Step.advance(Duration.Zero) +: rest.toVector.map(g => Simulator.Step.events(g*))
+            case Nil => Vector(Simulator.Step.advance(Duration.Zero))
+          }
           Simulator
-            .run(
-              app,
-              env,
-              Simulator.Step.advance(Duration.Zero) +: groups.toVector.map(group => Simulator.Step.events(group*)),
-              ManualScheduler.of(0.millis),
-            )
+            .run(app, env, steps, ManualScheduler.of(0.millis))
             .lastOption
-            .map(s => (s.model.cwd, Files.selected(s.model).map(_.name), s.model.preview))
+            .map(s => (s.model.cwd, Files.selected(s.model).map(_.name), s.model.preview, s.model.error))
+        }
         Assertions.eqv(ending(batches(keys, sizes)), ending(keys.map(Vector(_))))
       },
     ),
@@ -356,6 +358,117 @@ object FilesSimulationSpec extends Properties {
     example(
       "a listing for a directory no longer asked for is dropped",
       last(run())(s => Assertions.eqv(app.update(s.model, Files.Msg.Listed("/bin", Right(Vector(dir("x")))))._1, s.model)),
+    ),
+    example(
+      "keys typed before the first listing lands wait for it (decision C8)",
+      /* the sorted root is bin, ghost, home, a.txt, link, so Down, Down, Enter opens home */
+      Simulator
+        .run(
+          app,
+          env,
+          Vector(
+            Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter)),
+            Simulator.Step.advance(Duration.Zero),
+          ),
+          ManualScheduler.of(0.millis),
+        )
+        .lastOption
+        .fold(Result.failure.log("no snapshot"))(s => Assertions.eqv(s.model.cwd, "/home")),
+    ),
+    example(
+      "keys after r wait for the reload, so a changed directory gives the same result in one batch as in separate batches", {
+        /* the root loses bin after its first listing, the change a reload is for */
+        def changing: Files.Listing                                                                 = {
+          val calls = new java.util.concurrent.atomic.AtomicInteger(0)
+          path =>
+            if (path === "/" && calls.getAndIncrement() > 0) listing(path).map(_.filter(_.name =!= "bin"))
+            else listing(path)
+        }
+        def ending(steps: Vector[Simulator.Step]): Option[(String, Option[String], Vector[String])] =
+          Simulator
+            .run(Files.app("/", changing), env, Simulator.Step.advance(Duration.Zero) +: steps, ManualScheduler.of(0.millis))
+            .lastOption
+            .map(s => (s.model.cwd, Files.selected(s.model).map(_.name), s.model.preview))
+        Result.all(
+          List(
+            Assertions.eqv(
+              ending(Vector(Simulator.Step.events(key(KeyCode.Char('r')), key(KeyCode.Down)))),
+              ending(Vector(Simulator.Step.events(key(KeyCode.Char('r'))), Simulator.Step.events(key(KeyCode.Down)))),
+            ),
+            Assertions.eqv(
+              ending(Vector(Simulator.Step.events(key(KeyCode.Char('r')), key(KeyCode.Enter)))),
+              ending(Vector(Simulator.Step.events(key(KeyCode.Char('r'))), Simulator.Step.events(key(KeyCode.Enter)))),
+            ),
+          )
+        )
+      },
+    ),
+    example(
+      "three Enters in one batch open three levels, each waiting for the listing before it", {
+        val deep: Files.Listing = path =>
+          Map(
+            "/"      -> Vector(dir("a")),
+            "/a"     -> Vector(dir("b")),
+            "/a/b"   -> Vector(dir("c")),
+            "/a/b/c" -> Vector.empty[Entry],
+          ).get(path).toRight(s"no such directory: $path")
+        Simulator
+          .run(
+            Files.app("/", deep),
+            env,
+            Vector(
+              Simulator.Step.advance(Duration.Zero),
+              Simulator.Step.events(key(KeyCode.Enter), key(KeyCode.Enter), key(KeyCode.Enter)),
+            ),
+            ManualScheduler.of(0.millis),
+          )
+          .lastOption
+          .fold(Result.failure.log("no snapshot"))(s => Assertions.eqv(s.model.cwd, "/a/b/c"))
+      },
+    ),
+    example(
+      "a key queued behind a failed listing is replayed after the failure",
+      /* Down selects ghost, Enter asks for the missing /ghost, and the Down behind it moves to home once the listing fails */
+      Simulator
+        .run(
+          app,
+          env,
+          Vector(
+            Simulator.Step.advance(Duration.Zero),
+            Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Enter), key(KeyCode.Down)),
+          ),
+          ManualScheduler.of(0.millis),
+        )
+        .lastOption
+        .fold(Result.failure.log("no snapshot")) { s =>
+          Result.all(
+            List(
+              Assertions.eqv(s.model.cwd, "/"),
+              Assertions.eqv(s.model.error, "no such directory: /ghost".some),
+              Assertions.eqv(Files.selected(s.model).map(_.name), "home".some),
+            )
+          )
+        },
+    ),
+    example(
+      "the queue keeps 256 keys and drops the newest beyond that", {
+        def ending(downs: Int): Option[String] =
+          Simulator
+            .run(
+              app,
+              env,
+              Vector(
+                Simulator.Step.advance(Duration.Zero),
+                Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Down)),
+                Simulator.Step.events((key(KeyCode.Enter) +: Vector.fill(downs)(key(KeyCode.Down)) :+ key(KeyCode.Backspace))*),
+              ),
+              ManualScheduler.of(0.millis),
+            )
+            .lastOption
+            .map(_.model.cwd)
+        /* Enter on home starts a listing, so the Downs and the Backspace queue: 255 + 1 fit, with 256 Downs the Backspace is dropped */
+        Result.all(List(Assertions.eqv(ending(255), "/".some), Assertions.eqv(ending(256), "/home".some)))
+      },
     ),
   )
 
