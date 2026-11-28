@@ -242,6 +242,27 @@ object TodoSimulationSpec extends Properties {
         )
       ),
     ),
+    example(
+      "Alt+Escape does not cancel a title",
+      last(run(char('a'), char('x'), Event.key(KeyEvent.pressWith(KeyCode.Escape, KeyModifiers(KeyModifier.Alt)))))(s =>
+        Result.all(List(Assertions.eqv(s.model.mode, Todo.Mode.Adding), Assertions.eqv(s.model.input.value, "x")))
+      ),
+    ),
+    example(
+      "c and C typed into a title are text, not Ctrl+C",
+      last(run(char('a'), char('c'), Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift)))))(s =>
+        Result.all(List(Assertions.eqv(s.model.exit, none[String]), Assertions.eqv(s.model.input.value, "cC")))
+      ),
+    ),
+    example(
+      "Hyper+D and a released Ctrl+C do nothing while browsing",
+      last(
+        run(
+          Event.key(KeyEvent.pressWith(KeyCode.Char('d'), KeyModifiers(KeyModifier.Hyper))),
+          Event.key(KeyEvent.of(KeyCode.Char('c'), KeyModifiers(KeyModifier.Control), KeyEventKind.Release)),
+        )
+      )(s => Result.all(List(Assertions.eqv(s.model.items.length, 3), Assertions.eqv(s.model.exit, none[String])))),
+    ),
   )
 
 }

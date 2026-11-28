@@ -137,6 +137,12 @@ object DemoSimulationSpec extends Properties {
     example("a paste is shown in the footer", testPaste),
     example("q exits and the rest of the trace is ignored", testQuit),
     example("Control-C exits with interrupted", testInterrupt),
+    example(
+      "Ctrl+Shift+C (the kitty protocol's upper-case C with Shift and Control) exits with interrupted",
+      lastOf(run(env, events(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift, KeyModifier.Control))))))(s =>
+        Assertions.eqv(s.model.exit, "interrupted".some)
+      ),
+    ),
     example("inline mode has no log pane and keeps the focus on the page", testInline),
     example("a resize re-lays out the frame", testResize),
     example("r records the requested redraw", testRedraw),

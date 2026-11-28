@@ -7,8 +7,7 @@ import scala.util.Try
 
 /** The members of Node's `process` the examples need, typed just enough (`process` is a global, so `@JSGlobal` keeps the examples
   * module-kind-agnostic, the M2c recipe). `getBuiltinModule` (Node 20.16, or 22.3 and later) reaches `fs` without `require` or
-  * `import`, so the
-  * module kind stays free here as well.
+  * `import`, so the module kind stays free here as well.
   */
 @js.native
 @JSGlobal("process")

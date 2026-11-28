@@ -21,9 +21,9 @@ object PlatformListingSpec extends Properties {
   /* the fixture: a directory, a five-byte file, a link to each, and a broken link, built and checked inside one `Try` and removed
    * afterwards even when building or checking throws */
   private def withFixture(check: Path => Result): Result = {
-    val root   = NioFiles.createTempDirectory("stui-listing")
-    val paths  = List("ld", "lf", "broken", "f.txt", "sub").map(name => root.resolve(name))
-    val result = Try {
+    val root    = NioFiles.createTempDirectory("stui-listing")
+    val paths   = List("ld", "lf", "broken", "f.txt", "sub").map(name => root.resolve(name))
+    val result  = Try {
       NioFiles.createDirectory(root.resolve("sub")): Unit
       NioFiles.write(root.resolve("f.txt"), "hello".getBytes("UTF-8")): Unit
       NioFiles.createSymbolicLink(root.resolve("ld"), root.resolve("sub")): Unit
@@ -31,8 +31,13 @@ object PlatformListingSpec extends Properties {
       NioFiles.createSymbolicLink(root.resolve("broken"), root.resolve("nope")): Unit
       check(root)
     }
-    (root :: paths.reverse).reverse.foreach(path => NioFiles.deleteIfExists(path): Unit)
-    result.fold(error => Result.failure.log(s"the fixture or the check threw ${error.toString}"), identity)
+    val cleaned = Try((root :: paths.reverse).reverse.foreach(path => NioFiles.deleteIfExists(path): Unit))
+    Result.all(
+      List(
+        result.fold(error => Result.failure.log(s"the fixture or the check threw ${error.toString}"), identity),
+        cleaned.fold(error => Result.failure.log(s"the cleanup threw ${error.toString}"), _ => Result.success),
+      )
+    )
   }
 
   override def tests: List[Test] = List(
@@ -67,7 +72,7 @@ object PlatformListingSpec extends Properties {
       "the error text names the exception class, the file, and the reason",
       Result.all(
         List(
-          Assertions.eqv(Platform.messageOf(new FileSystemException("/a/b", "", "busy")), "FileSystemException: /a/b (busy)"),
+          Assertions.eqv(Platform.messageOf(new FileSystemException("/a/b", "", "busy")), "FileSystemException (busy): /a/b"),
           Assertions.eqv(Platform.messageOf(new IOException("loop")), "IOException: loop"),
         )
       ),

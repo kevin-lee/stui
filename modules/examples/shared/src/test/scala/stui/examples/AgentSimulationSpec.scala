@@ -231,6 +231,29 @@ object AgentSimulationSpec extends Properties {
           .log("the turn header is not bold")
       ),
     ),
+    example(
+      "Enter after four lines does not finish the run",
+      last(run((send ++ Vector.fill(4)(tick) ++ Vector(events(char('y'), char('o')), events(key(KeyCode.Enter))))*))(s =>
+        Result.all(
+          List(
+            Assertions.eqv(s.prints.length, 0),
+            Assertions.eqv(s.model.run.map(_.emitted), 4.some),
+            Assertions.eqv(s.model.prompt.value, "yo"),
+          )
+        )
+      ),
+    ),
+    example(
+      "c, C, and d typed into the prompt are text, and a released Ctrl+C does not quit",
+      last(
+        run(
+          events(char('d')),
+          events(char('c')),
+          events(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift)))),
+          events(Event.key(KeyEvent.of(KeyCode.Char('c'), KeyModifiers(KeyModifier.Control), KeyEventKind.Release))),
+        )
+      )(s => Result.all(List(Assertions.eqv(s.model.exit, none[String]), Assertions.eqv(s.model.prompt.value, "dcC")))),
+    ),
   )
 
 }

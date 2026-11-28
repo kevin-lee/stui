@@ -7,6 +7,7 @@ import refined4s.types.numeric.NonNegInt
 import stui.core.event.{KeyCode, KeyEvent, KeyEventKind, KeyModifier}
 import stui.core.internal.NonNegInts
 import stui.unicode.Graphemes
+import stui.unicode.internal.CodePointProperties
 
 import scala.annotation.tailrec
 
@@ -17,7 +18,8 @@ import scala.annotation.tailrec
   * arrives that way) gives exactly the text that inserting it whole gives (review cycle 1, decision C1). The moves go to cluster
   * boundaries, so the next move leaves a caret that is inside a cluster. The operations are pure and need no width policy; the scroll
   * is corrected by [[TextInput.render]], which measures widths. The constructor does not sanitise: [[of]] and [[insert]] do, so an
-  * application that builds a state directly owns what its text contains.
+  * application that builds a state directly owns what its text contains, lone surrogate halves included (a deletion can bring a lone
+  * high half and a lone low half together into one code point).
   *
   * @author Kevin Lee
   * @since 2026-11-28
@@ -30,10 +32,7 @@ object TextInputState {
   val empty: TextInputState = TextInputState("", NonNegInt(0), NonNegInt(0))
 
   /** The [[sanitized]] text with the caret at its end and no scroll. */
-  def of(text: String): TextInputState = {
-    val clean = sanitized(text)
-    TextInputState(clean, NonNegInts.clamp(clean.length.toLong), NonNegInt(0))
-  }
+  def of(text: String): TextInputState = empty.insert(text)
 
   /** The text a single-line field keeps: `"\r\n"` becomes one space, each line break (`\n`, `\r`, U+0085, U+2028, U+2029) and `\t`
     * becomes a space, and every other C0 control, DEL, and C1 control is dropped. Format characters are kept: U+200D (ZWJ) and U+FE0F
@@ -73,6 +72,15 @@ object TextInputState {
         }
         .mkString
 
+  /** A code point that joins the cluster before it as an extension: a mark, a variation selector, or a joiner. */
+  private def isExtension(cp: Int): Boolean = {
+    val gcb = CodePointProperties.graphemeClusterBreak(cp)
+    gcb === CodePointProperties.Gcb.Extend || gcb === CodePointProperties.Gcb.ZWJ || gcb === CodePointProperties.Gcb.SpacingMark
+  }
+
+  /** A code point that joins the cluster after it (a prepended concatenation mark). */
+  private def isPrepend(cp: Int): Boolean = CodePointProperties.graphemeClusterBreak(cp) === CodePointProperties.Gcb.Prepend
+
   /** The largest boundary below `caret`, 0 when there is none. */
   private def previousBoundary(text: String, caret: Int): Int = {
     val boundaries = Graphemes.boundaries(text)
@@ -107,9 +115,9 @@ object TextInputState {
 
     /** Splices the [[sanitized]] `s` in at the caret and puts the caret right after it, even when the inserted text joined the cluster
       * after it, so inserting a sanitised string unit by unit and inserting it whole give the same state (a law). A low surrogate that
-      * no high surrogate precedes, in the text or in `s`, becomes U+FFFD (decision C2), and an empty sanitised `s` changes nothing. This
-      * is the one entry point for text: typed keys, pastes, and an application's own text all come through here, so a phase-2 Hangul
-      * composer can sit in front of it (design doc 13, M3e).
+      * no high surrogate precedes, in the text or in `s`, becomes U+FFFD (decision C2), and an empty sanitised `s` changes nothing but
+      * the caret's normalisation. This is the one entry point for text: typed keys, pastes, and an application's own text all come
+      * through here, so a phase-2 Hangul composer can sit in front of it (design doc 13, M3e).
       */
     def insert(s: String): TextInputState = {
       val base  = state.normalized
@@ -120,12 +128,16 @@ object TextInputState {
       } else {
         val existing = withoutLoneLows(base.text)
         val text     = withoutLoneLows(existing.substring(0, at) + clean + existing.substring(at))
+        /* defensive: after the cleaning no low half can follow the caret, so the normalisation never moves it */
         TextInputState(text, NonNegInts.clamp(at.toLong + clean.length.toLong), base.scroll).normalized
       }
     }
 
-    /** Removes the cluster before the caret, or, from a caret inside a cluster (right after a unit was typed into it), the one code
-      * point before the caret (nothing at the start).
+    /** Removes what was typed last before the caret (nothing at the start), decision C3. From a caret inside a cluster (right after a
+      * unit was typed into it) that is the one code point before the caret. On a boundary it is the last code point of the cluster
+      * before the caret when that code point joined it as an extension (a mark, a variation selector, a joiner) or when the cluster
+      * starts with a prepended mark, so Backspace after typing a ZWJ or a combining accent removes only that; otherwise it is the whole
+      * cluster (a flag, a jamo syllable, a finished emoji ZWJ sequence, a precomposed syllable).
       */
     def deleteBackward: TextInputState = {
       val base = state.normalized
@@ -134,10 +146,16 @@ object TextInputState {
         base
       } else {
         val text       = base.text
-        val onBoundary = Graphemes.boundaries(text).contains(at)
         val pair       = at >= 2 && Character.isLowSurrogate(text.charAt(at - 1)) && Character.isHighSurrogate(text.charAt(at - 2))
-        val from       = if (onBoundary) previousBoundary(text, at) else if (pair) at - 2 else at - 1
-        TextInputState(base.text.substring(0, from) + base.text.substring(at), NonNegInts.clamp(from.toLong), base.scroll).normalized
+        val lastPoint  = if (pair) at - 2 else at - 1
+        val boundaries = Graphemes.boundaries(text)
+        val from       =
+          if (!boundaries.contains(at)) lastPoint
+          else {
+            val start = previousBoundary(text, at)
+            if (lastPoint > start && (isExtension(text.codePointAt(lastPoint)) || isPrepend(text.codePointAt(start)))) lastPoint else start
+          }
+        TextInputState(text.substring(0, from) + text.substring(at), NonNegInts.clamp(from.toLong), base.scroll).normalized
       }
     }
 
@@ -195,10 +213,11 @@ object TextInputState {
       } else {
         key.code match {
           case KeyCode.Char(c) if isPlain(key) => state.insert(c.toString).some
-          case KeyCode.Char('a') if isControlOnly(key) => state.home.some
-          case KeyCode.Char('e') if isControlOnly(key) => state.end.some
-          case KeyCode.Char('u') if isControlOnly(key) => state.deleteToStart.some
-          case KeyCode.Char('k') if isControlOnly(key) => state.deleteToEnd.some
+          /* either case: under the kitty keyboard protocol Ctrl+A with Caps Lock or Shift arrives as `A` with Shift and Control */
+          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'a' => state.home.some
+          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'e' => state.end.some
+          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'u' => state.deleteToStart.some
+          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'k' => state.deleteToEnd.some
           case KeyCode.Backspace if isPlain(key) => state.deleteBackward.some
           case KeyCode.Delete if isPlain(key) => state.deleteForward.some
           case KeyCode.Left if isPlain(key) => state.moveLeft.some

@@ -48,6 +48,9 @@ jobs:
           java -version
           sbt -v clean scalafmtCheckAll scalafmtSbtCheck "scalafixAll --check"
 
+      - name: "README counter equals Counter.scala - ${{ github.run_number }}"
+        run: python3 scripts/check-readme-counter.py
+
   # One job per platform and OS (2026-08-30). Running every platform in one job exhausted the 16 GB Linux runner during
   # the Native test phase: sbt runs suites in parallel, the Scala Native test adapter starts one native process per parallel
   # worker, and immix sizes each heap from the machine's physical memory (root cause reproduced under Podman). The Native
@@ -136,8 +139,8 @@ jobs:
           done
           for mode in "" inline; do
             expect="${mode:-alternate}"
-            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear once live and once more in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 1 --expect-at-exit received --expect-at-exit-count 2 --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear exactly once live and once in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 3 --expect-at-exit received --expect-at-exit-count 2 --expect-at-exit-exact --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
             for exit in ctrl-c sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
             done
@@ -169,8 +172,8 @@ jobs:
           done
           for mode in "" inline; do
             expect="${mode:-alternate}"
-            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear once live and once more in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 1 --expect-at-exit received --expect-at-exit-count 2 --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear exactly once live and once in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 3 --expect-at-exit received --expect-at-exit-count 2 --expect-at-exit-exact --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
             for exit in ctrl-c sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
             done
@@ -202,8 +205,8 @@ jobs:
           done
           for mode in "" inline; do
             expect="${mode:-alternate}"
-            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear once live and once more in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 1 --expect-at-exit received --expect-at-exit-count 2 --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear exactly once live and once in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 3 --expect-at-exit received --expect-at-exit-count 2 --expect-at-exit-exact --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
             for exit in ctrl-c sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
             done

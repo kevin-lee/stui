@@ -21,7 +21,8 @@ import scala.util.Try
   * of the selected entry - a directory's children, or a file's size. The directory listing is an effect, so it runs as a `Cmd.task`
   * over the [[Listing]] function the application is given: the platforms pass `java.nio.file` (JVM, Native) or Node's `fs`, and the
   * simulator spec passes an in-memory tree. A tree widget is phase 2, so the listing is flat. Up / `k`, Down / `j`, Home, and End
-  * move, Enter / Right / `l` open a directory, Backspace / Left / `h` go to the parent (selecting the directory left), `r` reloads,
+  * move, Enter / Right / `l` open a directory (once the pending listing, if any, has arrived), Backspace / Left / `h` go to the parent
+  * of the directory last asked for (selecting the directory left), `r` reloads it,
   * `q` or Ctrl+C quit, each on a plain press ([[Keys]]). The selection is clamped to the entries in `update`. Paths are POSIX paths.
   * The listing runs synchronously when the task starts, before the batch presents, which keeps the example short: a large or remote
   * directory pauses input while it is read, and a real application would start the read on another thread or through an effect
@@ -79,12 +80,13 @@ object Files {
 
   private def label(entry: Entry): String = if (entry.kind === EntryKind.Directory) entry.name + "/" else entry.name
 
-  /** The model: the environment (for the border glyphs), the current directory, its entries, the selection, the preview lines, the
-    * last listing error, and the exit reason once one was asked for.
+  /** The model: the environment (for the border glyphs), the current directory, the directory the latest listing asked for, its
+    * entries, the selection, the preview lines, the last listing error, and the exit reason once one was asked for.
     */
   final case class State(
     env: AppEnv,
     cwd: String,
+    target: String,
     entries: Vector[Entry],
     list: Selection,
     preview: Vector[String],
@@ -147,14 +149,18 @@ object Files {
     case KeyCode.Down | KeyCode.Char('j') => previewed(listing, selecting(state, state.list.selectNext))
     case KeyCode.Home => previewed(listing, selecting(state, state.list.selectFirst))
     case KeyCode.End => previewed(listing, selecting(state, state.list.selectLast))
-    case KeyCode.Enter | KeyCode.Right | KeyCode.Char('l') =>
+    /* opening needs the entries of the directory it opens from, so it waits until no listing is pending (decision C4) */
+    case KeyCode.Enter | KeyCode.Right | KeyCode.Char('l') if state.target === state.cwd =>
       selected(state) match {
-        case Some(entry) if entry.kind === EntryKind.Directory => (state, listCmd(listing, childOf(state.cwd, entry.name)))
+        case Some(entry) if entry.kind === EntryKind.Directory =>
+          val child = childOf(state.cwd, entry.name)
+          (state.copy(target = child), listCmd(listing, child))
         case _ => (state, Cmd.none)
       }
+    /* going up and reloading act on the directory the latest listing asked for, so keys in one batch chain as in separate batches */
     case KeyCode.Backspace | KeyCode.Left | KeyCode.Char('h') =>
-      (state, parentOf(state.cwd).fold(Cmd.none: Cmd[Msg])(parent => listCmd(listing, parent)))
-    case KeyCode.Char('r') => (state, listCmd(listing, state.cwd))
+      parentOf(state.target).fold((state, Cmd.none: Cmd[Msg]))(parent => (state.copy(target = parent), listCmd(listing, parent)))
+    case KeyCode.Char('r') => (state, listCmd(listing, state.target))
     case _ => (state, Cmd.none)
   }
 
@@ -183,7 +189,7 @@ object Files {
 
     override def init(env: AppEnv): (State, Cmd[Msg]) =
       (
-        State(env, root, Vector.empty[Entry], Selection.first, Vector.empty[String], none[String], none[String]),
+        State(env, root, root, Vector.empty[Entry], Selection.first, Vector.empty[String], none[String], none[String]),
         listCmd(listing, root),
       )
 
@@ -197,13 +203,16 @@ object Files {
     override def update(state: State, msg: Msg): (State, Cmd[Msg]) = msg match {
       case Msg.Quit(reason) => (state.copy(exit = reason.some), Cmd.exit)
       case Msg.Key(event) => key(listing, state, event)
+      /* a listing that an older key asked for is dropped, only the latest target is shown (decision C4) */
+      case Msg.Listed(path, _) if path =!= state.target => (state, Cmd.none)
       case Msg.Listed(path, Right(entries)) =>
         val listed = sorted(entries)
-        /* a new listing of the current directory (a reload, or a duplicate from two keys in one batch) keeps the selected entry by
-         * name, going up selects the directory left, anything else starts at the first entry */
+        /* a new listing of the current directory (a reload) keeps the selected entry by name, a listing of an ancestor of the current
+         * directory selects the child on the way down to it (the directory left), anything else starts at the first entry */
+        val prefix = if (path.endsWith("/")) path else path + "/"
         val keep   =
           if (path === state.cwd) selected(state).map(_.name)
-          else if (parentOf(state.cwd).exists(_ === path)) normalize(state.cwd).split('/').lastOption
+          else if (state.cwd.startsWith(prefix)) state.cwd.stripPrefix(prefix).split('/').headOption
           else none[String]
         val start  =
           keep
@@ -211,7 +220,8 @@ object Files {
             .filter(_ >= 0)
             .fold(Selection.first)(i => Selection.at(NonNegInts.clamp(i.toLong)))
         previewed(listing, state.copy(cwd = path, entries = listed, list = start, error = none[String]))
-      case Msg.Listed(_, Left(message)) => (state.copy(error = message.some), Cmd.none)
+      /* a failed listing keeps the current directory, which becomes the target again */
+      case Msg.Listed(_, Left(message)) => (state.copy(error = message.some, target = state.cwd), Cmd.none)
       case Msg.Previewed(path, result) =>
         val current = selected(state).map(entry => childOf(state.cwd, entry.name))
         if (current.exists(_ === path)) (state.copy(preview = result.fold(Vector(_), entries => sorted(entries).map(label))), Cmd.none)
