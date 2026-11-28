@@ -1,0 +1,162 @@
+package stui.examples
+
+import cats.syntax.all.*
+import hedgehog.*
+import hedgehog.runner.*
+import refined4s.types.numeric.NonNegInt
+import stui.app.{AppEnv, Simulator}
+import stui.core.buffer.Buffer
+import stui.core.capability.Capabilities
+import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier, KeyModifiers}
+import stui.core.geometry.Size
+import stui.core.spi.ScreenMode
+import stui.examples.Files.{Entry, EntryKind}
+import stui.testkit.{Assertions, ManualScheduler}
+
+import scala.concurrent.duration.*
+
+/** The file browser tested through the public simulator over an in-memory tree, no terminal and no file system (M3e, issue 37): the
+  * first listing with directories first, opening a directory, going up, the preview, a failed listing, a stale preview, the exit, and
+  * the pure path helpers.
+  *
+  * @author Kevin Lee
+  * @since 2026-11-28
+  */
+object FilesSimulationSpec extends Properties {
+
+  private val env: AppEnv = AppEnv(Capabilities.conservative, ScreenMode.AlternateScreen, Size(NonNegInt(60), NonNegInt(12)))
+
+  private def dir(name: String): Entry = Entry(name, EntryKind.Directory, 0L)
+
+  private def file(name: String, size: Long): Entry = Entry(name, EntryKind.File, size)
+
+  /** `/ghost` is an entry of `/` with no listing of its own, so opening it fails. */
+  private val tree: Map[String, Vector[Entry]] = Map(
+    "/"           -> Vector(dir("home"), file("a.txt", 12L), dir("bin"), dir("ghost"), Entry("link", EntryKind.Other, 0L)),
+    "/home"       -> Vector(file("notes.md", 5L), dir("kevin")),
+    "/home/kevin" -> Vector.empty[Entry],
+    "/bin"        -> Vector(file("sh", 100L)),
+  )
+
+  private val listing: Files.Listing = path => tree.get(path).toRight(s"no such directory: $path")
+
+  private val app = Files.app("/", listing)
+
+  /** The trace after the first listing: one zero advance lets the init task's result and the preview land. */
+  private def run(events: Event*): Vector[Simulator.Snapshot[Files.State]] =
+    Simulator.run(
+      app,
+      env,
+      Simulator.Step.advance(Duration.Zero) +: events.toVector.map(event => Simulator.Step.events(event)),
+      ManualScheduler.of(0.millis),
+    )
+
+  private def key(code: KeyCode): Event = Event.key(KeyEvent.press(code))
+
+  private def last(snapshots: Vector[Simulator.Snapshot[Files.State]])(check: Simulator.Snapshot[Files.State] => Result): Result =
+    snapshots.lastOption.fold(Result.failure.log("no snapshot"))(check)
+
+  private def names(state: Files.State): Vector[String] = state.entries.map(_.name)
+
+  override def tests: List[Test] = List(
+    example(
+      "the root is listed with directories first and the first directory previewed",
+      last(run())(s =>
+        Result.all(
+          List(
+            Assertions.eqv(s.model.cwd, "/"),
+            Assertions.eqv(names(s.model), Vector("bin", "ghost", "home", "a.txt", "link")),
+            Assertions.eqv(s.model.preview, Vector("sh")),
+          )
+        )
+      ),
+    ),
+    example(
+      "moving down previews the next directory's children, directories first",
+      last(run(key(KeyCode.Down), key(KeyCode.Down)))(s => Assertions.eqv(s.model.preview, Vector("kevin/", "notes.md"))),
+    ),
+    example(
+      "a file previews its size",
+      last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Down)))(s => Assertions.eqv(s.model.preview, Vector("file, 12 bytes"))),
+    ),
+    example(
+      "Enter opens a directory",
+      last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter)))(s =>
+        Result.all(List(Assertions.eqv(s.model.cwd, "/home"), Assertions.eqv(names(s.model), Vector("kevin", "notes.md"))))
+      ),
+    ),
+    example(
+      "Backspace goes to the parent",
+      last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter), key(KeyCode.Backspace)))(s => Assertions.eqv(s.model.cwd, "/")),
+    ),
+    example(
+      "a failed listing keeps the directory and shows the error in the footer",
+      last(run(key(KeyCode.Down), key(KeyCode.Enter)))(s =>
+        Result.all(
+          List(
+            Assertions.eqv(s.model.cwd, "/"),
+            Assertions.eqv(s.model.error, "no such directory: /ghost".some),
+            Result
+              .assert(Buffer.renderRows(s.frame.buffer).lastOption.exists(_.contains("no such directory: /ghost")))
+              .log("footer"),
+          )
+        )
+      ),
+    ),
+    example(
+      "a stale preview is dropped",
+      last(run())(s => Assertions.eqv(app.update(s.model, Files.Msg.Previewed("/home", Right(Vector(dir("x")))))._1.preview, Vector("sh"))),
+    ),
+    example("q exits", last(run(Event.key(KeyEvent.press(KeyCode.Char('q')))))(s => Assertions.eqv(s.model.exit, "quit".some))),
+    example(
+      "Control-C exits",
+      last(run(Event.key(KeyEvent.pressWith(KeyCode.Char('c'), KeyModifiers(KeyModifier.Control)))))(s =>
+        Assertions.eqv(s.model.exit, "interrupted".some)
+      ),
+    ),
+    example(
+      "an entry that is neither a file nor a directory previews as other",
+      last(run(key(KeyCode.End)))(s => Assertions.eqv(s.model.preview, Vector("other"))),
+    ),
+    example(
+      "l and Right open a directory, h and Left go up",
+      Result.all(
+        List(
+          last(run(key(KeyCode.Char('l'))))(s => Assertions.eqv(s.model.cwd, "/bin")),
+          last(run(key(KeyCode.Right)))(s => Assertions.eqv(s.model.cwd, "/bin")),
+          last(run(key(KeyCode.Right), key(KeyCode.Char('h'))))(s => Assertions.eqv(s.model.cwd, "/")),
+          last(run(key(KeyCode.Right), key(KeyCode.Left)))(s => Assertions.eqv(s.model.cwd, "/")),
+        )
+      ),
+    ),
+    example(
+      "Enter on a file does nothing",
+      last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter)))(s => Assertions.eqv(s.model.cwd, "/")),
+    ),
+    example("Backspace at the root stays at the root", last(run(key(KeyCode.Backspace)))(s => Assertions.eqv(s.model.cwd, "/"))),
+    example(
+      "r reloads the directory and clears an error",
+      last(run(key(KeyCode.Down), key(KeyCode.Enter), key(KeyCode.Char('r'))))(s =>
+        Result.all(List(Assertions.eqv(s.model.cwd, "/"), Assertions.eqv(s.model.error, none[String])))
+      ),
+    ),
+    example(
+      "a failed preview shows its message",
+      last(run())(s => Assertions.eqv(app.update(s.model, Files.Msg.Previewed("/bin", Left("boom")))._1.preview, Vector("boom"))),
+    ),
+    example(
+      "the header shows the directory",
+      last(run())(s => Assertions.eqv(Buffer.renderRows(s.frame.buffer).headOption.map(_.trim), "stui files - /".some)),
+    ),
+    example("normalize drops empty and dot segments and resolves ..", Assertions.eqv(Files.normalize("/a//b/./c/../d"), "/a/b/d")),
+    example("normalize never goes above the root", Assertions.eqv(Files.normalize("/../.."), "/")),
+    example("normalize turns empty into the root", Assertions.eqv(Files.normalize(""), "/")),
+    example("the root has no parent", Assertions.eqv(Files.parentOf("/"), none[String])),
+    example("parentOf drops the last segment", Assertions.eqv(Files.parentOf("/a/b"), "/a".some)),
+    example("childOf joins under the root", Assertions.eqv(Files.childOf("/", "x"), "/x")),
+    example("childOf joins under a directory", Assertions.eqv(Files.childOf("/a", "x"), "/a/x")),
+    example("resolve joins a relative path and normalises it", Assertions.eqv(Files.resolve("/a", "b/../c"), "/a/c")),
+    example("resolve keeps an absolute path", Assertions.eqv(Files.resolve("/a", "/z"), "/z")),
+  )
+
+}

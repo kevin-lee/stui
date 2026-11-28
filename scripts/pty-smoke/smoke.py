@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The CI demo smoke (M2c issue 23, extended in M3d issue 36): runs a stui demo command under a fresh pseudo-terminal, plays the
-terminal's part in the startup probe, waits for the demo's header marker, presses a key, ends the demo along one exit path, and
-asserts the exit status, the kitty keyboard push-and-pop balance, and sane terminal modes afterwards.
+"""The CI demo smoke (M2c issue 23, extended in M3d issue 36 and M3e issue 37): runs a stui example command under a fresh
+pseudo-terminal, plays the terminal's part in the startup probe, waits for the example's header marker, presses a key (`--press`,
+`2` for the demo), ends the example along one exit path, and asserts the exit status, the kitty keyboard push-and-pop balance, and
+sane terminal modes afterwards.
 
 The probe modes:
   none    the probe is never answered, so the fail-open path runs (no kitty keyboard push may appear)
@@ -15,7 +16,7 @@ SSH_CONNECTION so the demo's probe waits its ssh deadline (1 s) and a slow CI ru
 
 Usage:
     python3 scripts/pty-smoke/smoke.py [--probe none|legacy|kitty] [--exit q|ctrl-c|crash|sigterm] [--cols 80] [--rows 30]
-                                       [--timeout 60] [--marker "stui M2c demo"] -- <command...>
+                                       [--timeout 60] [--marker "stui M2c demo"] [--press 2] -- <command...>
 
 Exits 0 when every check passes, 1 otherwise with a [FAIL] line per failed check.
 """
@@ -71,6 +72,7 @@ def main():
     parser.add_argument("--rows", type=int, default=30)
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for the marker and for the exit")
     parser.add_argument("--marker", default="stui M2c demo", help="text that must appear in the stripped output")
+    parser.add_argument("--press", default="2", help="the key sent after the marker")
     parser.add_argument("command", nargs="+", help="the demo command, after --")
     args = parser.parse_args()
 
@@ -130,7 +132,7 @@ def main():
         except OSError:
             pass
 
-    send(b"2")
+    send(args.press.encode("utf-8"))
     pump(0.5)
 
     # 4. the exit path

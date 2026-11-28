@@ -80,6 +80,76 @@ object ScrollingSpec extends Properties {
         )
       },
     ),
+    property(
+      "reveal shows the target span in a non-empty viewport",
+      for {
+        offset   <- wide.forAll
+        target   <- wide.forAll
+        extent   <- wide.forAll
+        viewport <- narrow.forAll
+      } yield {
+        val result = Scrolling.reveal(offset, target, extent, viewport)
+        val e      = spanOf(extent, viewport)
+        if (viewport.value === 0) {
+          Result.success
+        } else {
+          Result.all(
+            List(
+              Result.assert(result.value <= target.value).log(s"result ${result.value.toString} right of the target"),
+              Result
+                .assert(target.value + e <= result.value + viewport.value)
+                .log(s"span end ${(target.value + e).toString} past the window end ${(result.value + viewport.value).toString}"),
+            )
+          )
+        }
+      },
+    ),
+    property(
+      "reveal keeps the offset when the target span is already shown",
+      for {
+        offset   <- wide.forAll
+        target   <- wide.forAll
+        extent   <- wide.forAll
+        viewport <- narrow.forAll
+      } yield {
+        val e     = spanOf(extent, viewport)
+        val shown = viewport.value > 0 && offset.value <= target.value && target.value + e <= offset.value + viewport.value
+        if (shown) Assertions.eqv(Scrolling.reveal(offset, target, extent, viewport), offset) else Result.success
+      },
+    ),
+    property(
+      "reveal is a fixed point",
+      for {
+        offset   <- wide.forAll
+        target   <- wide.forAll
+        extent   <- wide.forAll
+        viewport <- narrow.forAll
+      } yield {
+        val once = Scrolling.reveal(offset, target, extent, viewport)
+        Assertions.eqv(Scrolling.reveal(once, target, extent, viewport), once)
+      },
+    ),
+    property(
+      "reveal keeps the offset in an empty viewport",
+      for {
+        offset <- wide.forAll
+        target <- wide.forAll
+        extent <- wide.forAll
+      } yield Assertions.eqv(Scrolling.reveal(offset, target, extent, nn(0)), offset),
+    ),
+    example("reveal moves right to show a target past the window", Assertions.eqv(Scrolling.reveal(nn(0), nn(10), nn(1), nn(5)), nn(6))),
+    example("reveal moves left to a target before the window", Assertions.eqv(Scrolling.reveal(nn(8), nn(3), nn(2), nn(5)), nn(3))),
+    example("reveal keeps a window that shows the target", Assertions.eqv(Scrolling.reveal(nn(2), nn(4), nn(2), nn(5)), nn(2))),
+    example("reveal shows a wide target whole", Assertions.eqv(Scrolling.reveal(nn(0), nn(4), nn(2), nn(5)), nn(1))),
   )
+
+  /** Offsets, targets, and extents for the reveal laws. */
+  private def wide: Gen[NonNegInt] = GeometryGens.nonNegInt(NonNegInt(60))
+
+  /** Viewports for the reveal laws, 0 included. */
+  private def narrow: Gen[NonNegInt] = GeometryGens.nonNegInt(NonNegInt(30))
+
+  /** The span `reveal` shows: the extent raised to 1 and lowered to the viewport. */
+  private def spanOf(extent: NonNegInt, viewport: NonNegInt): Int = math.min(math.max(extent.value, 1), viewport.value)
 
 }

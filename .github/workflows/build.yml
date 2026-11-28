@@ -107,6 +107,7 @@ jobs:
       # The demo-run gate (M2c issue 23, extended in M3d issue 36): the demo under a PTY in both screen modes, with the probe
       # unanswered, answered by a terminal without the kitty keyboard protocol (no push may appear), and answered by one with it
       # across the four exit paths (q, the Ctrl-C key, the `!` crash, SIGTERM), each asserting one push and one pop in order.
+      # M3e (issue 37) adds the four examples behind the same binary, each in both screen modes along its own exit paths.
       - name: "PTY smoke (jvm)"
         if: matrix.platform == 'jvm'
         run: |
@@ -117,6 +118,24 @@ jobs:
             python3 scripts/pty-smoke/smoke.py --probe legacy -- java -cp "$CP" stui.examples.Main $mode
             for exit in q ctrl-c crash sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" -- java -cp "$CP" stui.examples.Main $mode
+            done
+          done
+          # the M3e examples (issue 37): counter, todo, and files quit with q, the agent's prompt takes q as text, so it quits with
+          # the Ctrl-C key; only the demo keeps the `!` crash path
+          for spec in "counter:+" "todo:j" "files:j"; do
+            ex="${spec%%:*}"
+            press="${spec#*:}"
+            for mode in "" inline; do
+              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" -- java -cp "$CP" stui.examples.Main $ex $mode
+              for exit in q ctrl-c sigterm; do
+                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" -- java -cp "$CP" stui.examples.Main $ex $mode
+              done
+            done
+          done
+          for mode in "" inline; do
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press h -- java -cp "$CP" stui.examples.Main agent $mode
+            for exit in ctrl-c sigterm; do
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h -- java -cp "$CP" stui.examples.Main agent $mode
             done
           done
 
@@ -130,6 +149,24 @@ jobs:
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" -- modules/examples/native/target/scala-3.3.8/examples $mode
             done
           done
+          # the M3e examples (issue 37): counter, todo, and files quit with q, the agent's prompt takes q as text, so it quits with
+          # the Ctrl-C key; only the demo keeps the `!` crash path
+          for spec in "counter:+" "todo:j" "files:j"; do
+            ex="${spec%%:*}"
+            press="${spec#*:}"
+            for mode in "" inline; do
+              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" -- modules/examples/native/target/scala-3.3.8/examples $ex $mode
+              for exit in q ctrl-c sigterm; do
+                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" -- modules/examples/native/target/scala-3.3.8/examples $ex $mode
+              done
+            done
+          done
+          for mode in "" inline; do
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press h -- modules/examples/native/target/scala-3.3.8/examples agent $mode
+            for exit in ctrl-c sigterm; do
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h -- modules/examples/native/target/scala-3.3.8/examples agent $mode
+            done
+          done
 
       - name: "PTY smoke (js)"
         if: matrix.platform == 'js'
@@ -139,5 +176,23 @@ jobs:
             python3 scripts/pty-smoke/smoke.py --probe legacy -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
             for exit in q ctrl-c crash sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
+            done
+          done
+          # the M3e examples (issue 37): counter, todo, and files quit with q, the agent's prompt takes q as text, so it quits with
+          # the Ctrl-C key; only the demo keeps the `!` crash path
+          for spec in "counter:+" "todo:j" "files:j"; do
+            ex="${spec%%:*}"
+            press="${spec#*:}"
+            for mode in "" inline; do
+              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $ex $mode
+              for exit in q ctrl-c sigterm; do
+                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $ex $mode
+              done
+            done
+          done
+          for mode in "" inline; do
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press h -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
+            for exit in ctrl-c sigterm; do
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
             done
           done

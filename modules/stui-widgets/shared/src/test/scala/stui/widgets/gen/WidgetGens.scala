@@ -8,7 +8,7 @@ import stui.core.buffer.Canvas
 import stui.core.frame.RegionId
 import stui.core.geometry.{Rect, Size}
 import stui.core.widget.{Measurable, StatefulWidget, Widget}
-import stui.testkit.gen.{GeometryGens, LayoutGens, StyleGens, TextGens}
+import stui.testkit.gen.{GeometryGens, LayoutGens, NastyGens, StyleGens, TextGens}
 import stui.unicode.WidthPolicy
 import stui.widgets.*
 
@@ -377,6 +377,44 @@ object WidgetGens {
 
   /** [[scrollbar]] widened for the Measurable laws. */
   val scrollbarMeasurable: Gen[Widget & Measurable] = scrollbar.map(bar => bar: Widget & Measurable)
+
+  /** Text input states over nasty Unicode (sanitised, as `insert` keeps it), with carets up to two past the end and scrolls 0..30,
+    * so the render correction has something to snap and clamp.
+    */
+  val textInputState: Gen[TextInputState] =
+    for {
+      text   <- NastyGens.text(Range.linear(0, 12)).map(TextInputState.sanitized)
+      caret  <- Gen.int(Range.linear(0, text.length + 2)).map(n => GeometryGens.nonNegOrZero(n.toLong))
+      scroll <- small(30)
+    } yield TextInputState(text, caret, scroll)
+
+  /** Text inputs with an optional bordered block under either glyph set, focused or not, with or without a placeholder. */
+  val textInput: Gen[TextInput] =
+    for {
+      b           <- Gen.element1(BorderSet.plain, BorderSet.ascii).map(set => Block.bordered.withBorderSet(set)).option
+      style       <- StyleGens.style
+      placeholder <- Gen.element1("", "type here")
+      hintStyle   <- StyleGens.style
+      focused     <- Gen.boolean
+      region      <- scrollRegionId.option
+    } yield TextInput(b, style, placeholder, hintStyle, focused, region)
+
+  /** [[textInput]] paired with a state for the fixed-point law. */
+  val textInputInputs: Gen[(StatefulWidget[TextInputState], TextInputState)] =
+    for {
+      input <- textInput
+      state <- textInputState
+    } yield (input: StatefulWidget[TextInputState], state)
+
+  /** [[textInput]] rendered at a generated state, widened for the stateless widget laws. */
+  val textInputWidget: Gen[Widget] =
+    for {
+      input <- textInput
+      state <- textInputState
+    } yield new Widget {
+      /* the method lives in the class body because it implements the Widget trait member */
+      override def render(area: Rect, canvas: Canvas): Unit = input.render(area, canvas, state): Unit
+    }
 
   private def small(max: Int): Gen[NonNegInt] = Gen.int(Range.linear(0, max)).map(n => GeometryGens.nonNegOrZero(n.toLong))
 
