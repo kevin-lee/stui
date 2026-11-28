@@ -36,8 +36,9 @@ object Platform {
     */
   private[examples] def messageOf(error: Throwable): String = error match {
     case e: FileSystemException =>
+      /* the reason goes before the path, so a one-row footer that cuts a long path still shows why */
       val reason = Option(e.getReason).fold("")(r => s" ($r)")
-      s"${e.getClass.getSimpleName}: ${Option(e.getFile).getOrElse("")}$reason"
+      s"${e.getClass.getSimpleName}$reason: ${Option(e.getFile).getOrElse("")}"
     case e: IOException => s"${e.getClass.getSimpleName}: ${Files.messageOf(e)}"
     case other => Files.messageOf(other)
   }

@@ -5,7 +5,9 @@ import stui.core.event.{KeyCode, KeyEvent, KeyEventKind, KeyModifier}
 
 /** The key tests the examples share (M3e review cycle 1): a command key acts on a press or a repeat, never on a release (which arrives
   * only when an application asks for `KeyReleaseEvents`), and a plain key has no Control, Alt, Super, Hyper, or Meta (Shift allowed),
-  * so Ctrl+D or Alt+Q never fire a plain-letter command.
+  * so Ctrl+D or Alt+Q never fire a plain-letter command. Plain-letter commands are case-sensitive, as design doc 6.2 decodes a letter
+  * with Shift exactly when it is upper case, so with Caps Lock on `q` arrives as `Q` and does not quit, in a legacy terminal as under
+  * the kitty protocol. Control letters are case-insensitive ([[isControl]]), because Ctrl+C must always work.
   *
   * @author Kevin Lee
   * @since 2026-11-28

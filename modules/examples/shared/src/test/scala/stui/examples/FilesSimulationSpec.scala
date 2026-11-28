@@ -32,10 +32,11 @@ object FilesSimulationSpec extends Properties {
 
   /** `/ghost` is an entry of `/` with no listing of its own, so opening it fails. */
   private val tree: Map[String, Vector[Entry]] = Map(
-    "/"           -> Vector(dir("home"), file("a.txt", 12L), dir("bin"), dir("ghost"), Entry("link", EntryKind.Other, 0L)),
-    "/home"       -> Vector(file("notes.md", 5L), dir("kevin")),
-    "/home/kevin" -> Vector.empty[Entry],
-    "/bin"        -> Vector(file("sh", 100L)),
+    "/"               -> Vector(dir("home"), file("a.txt", 12L), dir("bin"), dir("ghost"), Entry("link", EntryKind.Other, 0L)),
+    "/home"           -> Vector(file("notes.md", 5L), dir("kevin")),
+    "/home/kevin"     -> Vector(dir("src")),
+    "/home/kevin/src" -> Vector(file("main.scala", 1L)),
+    "/bin"            -> Vector(file("sh", 100L)),
   )
 
   private val listing: Files.Listing = path => tree.get(path).toRight(s"no such directory: $path")
@@ -233,6 +234,52 @@ object FilesSimulationSpec extends Properties {
             Assertions.eqv(s.model.exit, "interrupted".some)
           ),
         )
+      ),
+    ),
+    example(
+      "from two levels down, two Backspaces in one batch go up two levels, as in two batches", {
+        val down                                          = Vector(
+          Simulator.Step.advance(Duration.Zero),
+          Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Down)),
+          Simulator.Step.events(key(KeyCode.Enter)),
+          Simulator.Step.events(key(KeyCode.Enter)),
+          Simulator.Step.events(key(KeyCode.Enter)),
+        )
+        def ending(steps: Vector[Simulator.Step]): Result =
+          last(Simulator.run(app, env, down ++ steps, ManualScheduler.of(0.millis)))(s =>
+            Assertions.eqv((s.model.cwd, Files.selected(s.model).map(_.name)), ("/home", "kevin".some))
+          )
+        Result.all(
+          List(
+            ending(Vector(Simulator.Step.events(key(KeyCode.Backspace), key(KeyCode.Backspace)))),
+            ending(Vector(Simulator.Step.events(key(KeyCode.Backspace)), Simulator.Step.events(key(KeyCode.Backspace)))),
+          )
+        )
+      },
+    ),
+    example(
+      "Enter then Backspace in one batch ends where they end in two batches", {
+        val down = Vector(Simulator.Step.advance(Duration.Zero), Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Down)))
+        def ending(steps: Vector[Simulator.Step]): Result =
+          last(Simulator.run(app, env, down ++ steps, ManualScheduler.of(0.millis)))(s =>
+            Assertions.eqv((s.model.cwd, Files.selected(s.model).map(_.name)), ("/", "home".some))
+          )
+        Result.all(
+          List(
+            ending(Vector(Simulator.Step.events(key(KeyCode.Enter), key(KeyCode.Backspace)))),
+            ending(Vector(Simulator.Step.events(key(KeyCode.Enter)), Simulator.Step.events(key(KeyCode.Backspace)))),
+          )
+        )
+      },
+    ),
+    example(
+      "an exception with no message is named by its class",
+      Assertions.eqv(Files.messageOf(new RuntimeException()), "java.lang.RuntimeException"),
+    ),
+    example(
+      "a released Ctrl+C does not quit",
+      last(run(Event.key(KeyEvent.of(KeyCode.Char('c'), KeyModifiers(KeyModifier.Control), KeyEventKind.Release))))(s =>
+        Assertions.eqv(s.model.exit, none[String])
       ),
     ),
   )

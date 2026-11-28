@@ -89,6 +89,18 @@ object CounterSimulationSpec extends Properties {
         )
       ),
     ),
+    example(
+      "Shift+Up counts, Super, Hyper, and Meta with Up do not, and a released Ctrl+C does not quit",
+      last(
+        run(
+          Event.key(KeyEvent.pressWith(KeyCode.Up, KeyModifiers(KeyModifier.Shift))),
+          Event.key(KeyEvent.pressWith(KeyCode.Up, KeyModifiers(KeyModifier.Super))),
+          Event.key(KeyEvent.pressWith(KeyCode.Up, KeyModifiers(KeyModifier.Hyper))),
+          Event.key(KeyEvent.pressWith(KeyCode.Up, KeyModifiers(KeyModifier.Meta))),
+          Event.key(KeyEvent.of(KeyCode.Char('c'), KeyModifiers(KeyModifier.Control), KeyEventKind.Release)),
+        )
+      )(s => Result.all(List(Assertions.eqv(s.model, 1), Result.assert(!s.exit).log("exited")))),
+    ),
   )
 
 }

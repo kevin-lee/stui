@@ -8,7 +8,7 @@ import stui.app.{AppEnv, Cmd, StuiApp, Sub, View}
 import stui.app.AppEnv.*
 import stui.core.buffer.Canvas
 import stui.core.capability.{Capabilities, GlyphSet}
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier, MouseButton, MouseEvent, MouseEventKind}
+import stui.core.event.{Event, KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind}
 import stui.core.focus.FocusRing
 import stui.core.focus.FocusRing.*
 import stui.core.frame.{RegionId, Regions}
@@ -670,8 +670,8 @@ object Demo {
 
     override def onEvent(event: Event, state: State): Option[Msg] = event match {
       case Event.Key(KeyEvent(KeyCode.Char('q'), _, _)) => Msg.Quit("quit").some
-      case Event.Key(KeyEvent(KeyCode.Char('c'), modifiers, _)) if modifiers.contains(KeyModifier.Control) =>
-        Msg.Quit("interrupted").some
+      /* either case: the kitty keyboard protocol sends Ctrl+Shift+C, or Ctrl+C under Caps Lock, as `C` with Shift and Control */
+      case Event.Key(key) if Keys.isControl(key, 'c') => Msg.Quit("interrupted").some
       case Event.Key(_) | Event.Mouse(_) | Event.Resize(_) | Event.Paste(_) | Event.FocusGained | Event.FocusLost =>
         Msg.Input(event).some
     }

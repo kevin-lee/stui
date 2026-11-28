@@ -25,8 +25,7 @@ import stui.unicode.Graphemes
   * and a cluster cut by either edge of the field is not drawn (its cells stay blank, the `ScrollView` rule). A caret inside a cluster
   * (after a partly typed cluster, decision C1) draws at the end column of that cluster. A text of display width 0 (empty, or only
   * zero-width clusters) shows `placeholder` in `placeholderStyle`. The field is the first row of the inner area. The widget owns its
-  * area (style patch, block),
-  * so it does not implement `Measurable` (design doc 6.4, R3).
+  * area (style patch, block), so it does not implement `Measurable` (design doc 6.4, R3).
   *
   * @author Kevin Lee
   * @since 2026-11-28

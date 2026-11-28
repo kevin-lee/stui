@@ -18,7 +18,8 @@ Usage:
     python3 scripts/pty-smoke/smoke.py [--probe none|legacy|kitty] [--exit q|ctrl-c|crash|sigterm] [--cols 80] [--rows 30]
                                        [--timeout 60] [--marker "stui M2c demo"] [--press 2] [--wait 0.5]
                                        [--expect TEXT] [--settle 0] [--expect-mode alternate|inline]
-                                       [--expect-at-exit TEXT] [--expect-at-exit-count N] -- <command...>
+                                       [--expect-at-exit TEXT] [--expect-at-exit-count N] [--expect-at-exit-exact]
+                                       -- <command...>
 
 Exits 0 when every check passes, 1 otherwise with a [FAIL] line per failed check.
 """
@@ -85,6 +86,8 @@ def main():
                              " alternate screen's buffered prints are flushed)")
     parser.add_argument("--expect-at-exit-count", type=int, default=1,
                         help="how many times --expect-at-exit must appear at least")
+    parser.add_argument("--expect-at-exit-exact", action="store_true",
+                        help="--expect-at-exit must appear exactly --expect-at-exit-count times (a redraw that repeats it fails)")
     parser.add_argument("--expect-mode", choices=["alternate", "inline"], default=None,
                         help="the screen mode the command must enter (the alternate screen or none)")
     parser.add_argument("command", nargs="+", help="the demo command, after --")
@@ -187,8 +190,9 @@ def main():
     report(f"{args.exit} exited with status {expected}", exit_code == expected, f"exit code {exit_code}")
     if args.expect_at_exit is not None:
         found = stripped(buf).count(args.expect_at_exit)
-        report(f"{args.expect_at_exit!r} appeared at least {args.expect_at_exit_count} time(s) by the exit",
-               found >= args.expect_at_exit_count, f"found {found}")
+        wanted = "exactly" if args.expect_at_exit_exact else "at least"
+        ok = found == args.expect_at_exit_count if args.expect_at_exit_exact else found >= args.expect_at_exit_count
+        report(f"{args.expect_at_exit!r} appeared {wanted} {args.expect_at_exit_count} time(s) by the exit", ok, f"found {found}")
 
     # 5. the kitty keyboard balance: one push after the entry and one pop before the exit's reset, or none at all
     pushes = len(PUSH.findall(buf))

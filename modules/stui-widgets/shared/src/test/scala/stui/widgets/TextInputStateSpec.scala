@@ -27,6 +27,9 @@ object TextInputStateSpec extends Properties {
 
   private def ctrl(c: Char): KeyEvent = KeyEvent.pressWith(KeyCode.Char(c), KeyModifiers(KeyModifier.Control))
 
+  private def ctrlShift(c: Char): KeyEvent =
+    KeyEvent.pressWith(KeyCode.Char(c), KeyModifiers(KeyModifier.Shift, KeyModifier.Control))
+
   private def typed(state: TextInputState, chars: Char*): TextInputState =
     chars.foldLeft(state)((s, c) => s.onKey(press(KeyCode.Char(c))).getOrElse(s))
 
@@ -164,7 +167,7 @@ object TextInputStateSpec extends Properties {
               s"${typedState.caret.value.toString}, whole ${hex(whole.text)} caret ${whole.caret.value.toString}"
           )
       },
-    ),
+    ).withTests(500),
     property(
       "no C0, DEL, or C1 control reaches the text through insert",
       for {
@@ -411,6 +414,80 @@ object TextInputStateSpec extends Properties {
           Assertions.eqv(TextInputState.of("ab").home.deleteToStart, TextInputState.of("ab").home),
         )
       ),
+    ),
+    example(
+      "Ctrl+A, Ctrl+E, Ctrl+U, and Ctrl+K also act in upper case with Shift (the kitty protocol under Caps Lock)",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState.of("ab").onKey(ctrlShift('A')).map(_.caret), nn(0).some),
+          Assertions.eqv(TextInputState.of("ab").home.onKey(ctrlShift('E')).map(_.caret), nn(2).some),
+          Assertions.eqv(TextInputState.of("ab").moveLeft.onKey(ctrlShift('U')), TextInputState("b", nn(0), nn(0)).some),
+          Assertions.eqv(TextInputState.of("ab").moveLeft.onKey(ctrlShift('K')), TextInputState("a", nn(1), nn(0)).some),
+        )
+      ),
+    ),
+    example(
+      "Backspace after a typed extension at the end of the text removes only that extension",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState.of(cps(0x1f468)).insert(cps(0x200d)).deleteBackward, TextInputState.of(cps(0x1f468))),
+          Assertions.eqv(TextInputState.of("e").insert(cps(0x0301)).deleteBackward, TextInputState.of("e")),
+          Assertions.eqv(TextInputState.of(cps(0x2764)).insert(cps(0xfe0f)).deleteBackward, TextInputState.of(cps(0x2764))),
+          Assertions.eqv(TextInputState.of(cps(0x0600)).insert("a").deleteBackward, TextInputState.of(cps(0x0600))),
+        )
+      ),
+    ),
+    example(
+      "Backspace removes a flag, a ZWJ family, a jamo syllable, and a precomposed syllable whole",
+      Result.all(
+        List(cps(0x1f1f0, 0x1f1f7), family, cps(0x1100, 0x1161), cps(0xd55c)).map(text =>
+          Assertions.eqv(TextInputState.of(text).deleteBackward, TextInputState.empty)
+        )
+      ),
+    ),
+    property(
+      "Backspace on a boundary removes the whole previous cluster or exactly its last code point",
+      for {
+        text  <- joinText.forAll
+        index <- Gen.int(Range.linear(1, 20)).forAll
+      } yield {
+        val bounds = Graphemes.boundaries(text)
+        if (bounds.length < 2) Result.success
+        else {
+          val i         = math.min(index, bounds.length - 1)
+          val at        = bounds(i)
+          val pair      = at >= 2 && Character.isLowSurrogate(text.charAt(at - 1)) && Character.isHighSurrogate(text.charAt(at - 2))
+          val lastPoint = if (pair) at - 2 else at - 1
+          val result    = TextInputState(text, NonNegInt.from(at).getOrElse(nn(0)), nn(0)).deleteBackward.text
+          val whole     = text.substring(0, bounds(i - 1)) + text.substring(at)
+          val one       = text.substring(0, lastPoint) + text.substring(at)
+          Result.assert(result === whole || result === one).log(s"text ${hex(text)} caret ${at.toString}: ${hex(result)}")
+        }
+      },
+    ),
+    example(
+      "an empty insert keeps a lone low half and only normalises the caret",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState("\uDE00b", nn(2), nn(0)).insert(""), TextInputState("\uDE00b", nn(2), nn(0))),
+          Assertions.eqv(TextInputState(grinning, nn(1), nn(0)).insert(""), TextInputState(grinning, nn(2), nn(0))),
+          Assertions.eqv(TextInputState("", nn(1), nn(0)).insert(""), TextInputState.empty),
+        )
+      ),
+    ),
+    example(
+      "deleteToStart, deleteToEnd, and moveLeft from a caret between pair halves never split the pair",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState(grinning + "x", nn(1), nn(0)).deleteToStart, TextInputState("x", nn(0), nn(0))),
+          Assertions.eqv(TextInputState(grinning + "x", nn(1), nn(0)).deleteToEnd, TextInputState(grinning, nn(2), nn(0))),
+          Assertions.eqv(TextInputState(grinning + "x", nn(1), nn(0)).moveLeft.caret, nn(0)),
+        )
+      ),
+    ),
+    example(
+      "of is insert into an empty state, so it cleans a lone low half",
+      Assertions.eqv(TextInputState.of("\uDE00b"), TextInputState("\uFFFDb", nn(2), nn(0))),
     ),
   )
 
