@@ -73,34 +73,50 @@ object Agent {
       s"done: ${prompt.length.toString} characters received",
     )
 
-  private def submit(state: State): State = {
-    val text = state.prompt.value.trim
-    if (text.isEmpty || state.run.isDefined) state
-    else
-      state.copy(
-        prompt = TextInputState.empty,
-        live = LogRing.empty(LiveBound),
-        liveState = LogViewState.following,
-        run = Run(script(text), 0).some,
-      )
+  /** A new run of `text`'s script with an empty prompt and live pane. */
+  private def started(state: State, text: String): State =
+    state.copy(
+      prompt = TextInputState.empty,
+      live = LogRing.empty(LiveBound),
+      liveState = LogViewState.following,
+      run = Run(script(text), 0).some,
+    )
+
+  /** The finished `run` printed above the UI. Inline, the live pane is cleared because the printed turn now sits in the scrollback; on
+    * the alternate screen a print is buffered until exit, so the finished turn stays in the live pane until the next run.
+    */
+  private def finished(state: State, run: Run): (State, Cmd[Msg]) = {
+    val turns = state.turns + 1
+    (
+      state.copy(live = if (state.env.isInline) LogRing.empty(LiveBound) else state.live, run = none[Run], turns = turns),
+      Cmd.print(Text.of((Line.styled(s"turn ${turns.toString}", Style.empty.bold) +: run.lines.map(Line.raw))*)),
+    )
   }
 
-  /** One tick: the next script line into the live pane, or, once every line is shown, the turn printed above the UI. Inline, the live
-    * pane is cleared because the printed turn now sits in the scrollback; on the alternate screen a print is buffered until exit, so
-    * the finished turn stays in the live pane until the next run.
+  /** Enter: a non-blank prompt starts a run when none is active, or when the active run has shown all its lines (an Enter that lands
+    * in the batch of the print tick prints the finished turn first). Otherwise nothing changes, and the prompt keeps its text.
     */
+  private def submit(state: State): (State, Cmd[Msg]) = {
+    val text = state.prompt.value.trim
+    state.run match {
+      case _ if text.isEmpty => (state, Cmd.none)
+      case None => (started(state, text), Cmd.none)
+      case Some(run) if run.emitted >= run.lines.length =>
+        finished(state, run) match {
+          case (done, print) => (started(done, text), print)
+        }
+      case Some(_) => (state, Cmd.none)
+    }
+  }
+
+  /** One tick: the next script line into the live pane, or, once every line is shown, the turn printed above the UI ([[finished]]). */
   private def tick(state: State): (State, Cmd[Msg]) =
     state.run match {
       case Some(run) =>
         run.lines.lift(run.emitted) match {
           case Some(line) =>
             (state.copy(live = state.live.append(Line.raw(line)), run = run.copy(emitted = run.emitted + 1).some), Cmd.none)
-          case None =>
-            val turns = state.turns + 1
-            (
-              state.copy(live = if (state.env.isInline) LogRing.empty(LiveBound) else state.live, run = none[Run], turns = turns),
-              Cmd.print(Text.of((Line.styled(s"turn ${turns.toString}", Style.empty.bold) +: run.lines.map(Line.raw))*)),
-            )
+          case None => finished(state, run)
         }
       case None => (state, Cmd.none)
     }
@@ -145,7 +161,7 @@ object Agent {
 
     override def update(state: State, msg: Msg): (State, Cmd[Msg]) = msg match {
       case Msg.Quit(reason) => (state.copy(exit = reason.some), Cmd.exit)
-      case Msg.Key(key) if key.code === KeyCode.Enter && Keys.isPlainPress(key) => (submit(state), Cmd.none)
+      case Msg.Key(key) if key.code === KeyCode.Enter && Keys.isPlainPress(key) => submit(state)
       case Msg.Key(key) => (state.prompt.onKey(key).fold(state)(prompt => state.copy(prompt = prompt)), Cmd.none)
       case Msg.Paste(text) => (state.copy(prompt = state.prompt.insert(text)), Cmd.none)
       case Msg.Tick(_) => tick(state)

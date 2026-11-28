@@ -383,7 +383,9 @@ object WidgetGens {
     */
   val textInputState: Gen[TextInputState] =
     for {
-      text   <- NastyGens.text(Range.linear(0, 12)).map(TextInputState.sanitized)
+      text   <- Gen
+                  .frequency1(4 -> NastyGens.text(Range.linear(0, 12)), 1 -> NastyGens.surrogateInjected(Range.linear(0, 12)))
+                  .map(TextInputState.sanitized)
       caret  <- Gen.int(Range.linear(0, text.length + 2)).map(n => GeometryGens.nonNegOrZero(n.toLong))
       scroll <- small(30)
     } yield TextInputState(text, caret, scroll)

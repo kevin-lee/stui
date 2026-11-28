@@ -4,11 +4,12 @@ import cats.syntax.all.*
 import hedgehog.*
 import hedgehog.runner.*
 import refined4s.types.numeric.{NonNegInt, PosInt}
-import stui.app.{AppEnv, Simulator, SubKey}
+import stui.app.{AppEnv, Cmd, Simulator, SubKey}
 import stui.core.buffer.Buffer
 import stui.core.capability.Capabilities
 import stui.core.event.{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifiers}
-import stui.core.geometry.Size
+import stui.core.geometry.{Position, Size}
+import stui.core.style.Modifier
 import stui.core.spi.ScreenMode
 import stui.testkit.{Assertions, ManualScheduler}
 import stui.widgets.TextInputState.*
@@ -171,6 +172,63 @@ object AgentSimulationSpec extends Properties {
             Result.assert(s.frame.cursor.exists(p => p.x.value <= 58)).log(s"cursor ${s.frame.cursor.show}"),
           )
         )
+      ),
+    ),
+    example(
+      "Ctrl+Shift+C quits, and Ctrl+Shift+D quits on an empty prompt",
+      Result.all(
+        List(
+          last(run(events(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift, KeyModifier.Control))))))(s =>
+            Assertions.eqv(s.model.exit, "interrupted".some)
+          ),
+          last(run(events(Event.key(KeyEvent.pressWith(KeyCode.Char('D'), KeyModifiers(KeyModifier.Shift, KeyModifier.Control))))))(s =>
+            Assertions.eqv(s.model.exit, "end of input".some)
+          ),
+        )
+      ),
+    ),
+    example(
+      "Alt+Enter and a released Enter do not submit",
+      Result.all(
+        List(
+          last(run(events(char('h')), events(Event.key(KeyEvent.pressWith(KeyCode.Enter, KeyModifiers(KeyModifier.Alt))))))(s =>
+            Assertions.eqv(s.model.run, none[Agent.Run])
+          ),
+          last(run(events(char('h')), events(Event.key(KeyEvent.of(KeyCode.Enter, KeyModifiers.empty, KeyEventKind.Release)))))(s =>
+            Assertions.eqv(s.model.run, none[Agent.Run])
+          ),
+        )
+      ),
+    ),
+    example(
+      "Enter after the last line prints the finished turn and starts the next run",
+      last(run((send ++ Vector.fill(5)(tick) ++ Vector(events(char('y'), char('o')), events(key(KeyCode.Enter))))*))(s =>
+        Result.all(
+          List(
+            Assertions.eqv(s.prints.length, 1),
+            Assertions.eqv(s.model.turns, 1),
+            Assertions.eqv(s.model.run.flatMap(_.lines.headOption), "> yo".some),
+          )
+        )
+      ),
+    ),
+    example(
+      "a tick with no run changes nothing",
+      last(run())(s =>
+        Agent.app.update(s.model, Agent.Msg.Tick(1.second)) match {
+          case (model, Cmd.None) => Assertions.eqv(model, s.model)
+          case _ => Result.failure.log("a stale tick issued a command")
+        }
+      ),
+    ),
+    example(
+      "the printed turn header is bold",
+      last(run((send ++ Vector.fill(6)(tick))*))(s =>
+        Result
+          .assert(
+            s.prints.headOption.flatMap(_.cell(Position(NonNegInt(0), NonNegInt(0)))).exists(_.style.modifiers.contains(Modifier.Bold))
+          )
+          .log("the turn header is not bold")
       ),
     ),
   )

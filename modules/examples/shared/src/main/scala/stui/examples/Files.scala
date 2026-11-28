@@ -25,7 +25,8 @@ import scala.util.Try
   * `q` or Ctrl+C quit, each on a plain press ([[Keys]]). The selection is clamped to the entries in `update`. Paths are POSIX paths.
   * The listing runs synchronously when the task starts, before the batch presents, which keeps the example short: a large or remote
   * directory pauses input while it is read, and a real application would start the read on another thread or through an effect
-  * runtime (design doc 8).
+  * runtime (design doc 8). Names are read as the platform decodes them, so on Linux a name that is not valid UTF-8 lists as `Other` on
+  * Node and cannot be opened on the JVM or Native, an accepted limit of the example.
   *
   * @author Kevin Lee
   * @since 2026-11-28
@@ -198,12 +199,17 @@ object Files {
       case Msg.Key(event) => key(listing, state, event)
       case Msg.Listed(path, Right(entries)) =>
         val listed = sorted(entries)
-        /* going up selects the directory we came from, anything else starts at the first entry */
-        val from   =
-          if (parentOf(state.cwd).exists(_ === path))
-            normalize(state.cwd).split('/').lastOption.map(name => listed.indexWhere(_.name === name))
-          else none[Int]
-        val start  = from.filter(_ >= 0).fold(Selection.first)(i => Selection.at(NonNegInts.clamp(i.toLong)))
+        /* a new listing of the current directory (a reload, or a duplicate from two keys in one batch) keeps the selected entry by
+         * name, going up selects the directory left, anything else starts at the first entry */
+        val keep   =
+          if (path === state.cwd) selected(state).map(_.name)
+          else if (parentOf(state.cwd).exists(_ === path)) normalize(state.cwd).split('/').lastOption
+          else none[String]
+        val start  =
+          keep
+            .map(name => listed.indexWhere(_.name === name))
+            .filter(_ >= 0)
+            .fold(Selection.first)(i => Selection.at(NonNegInts.clamp(i.toLong)))
         previewed(listing, state.copy(cwd = path, entries = listed, list = start, error = none[String]))
       case Msg.Listed(_, Left(message)) => (state.copy(error = message.some), Cmd.none)
       case Msg.Previewed(path, result) =>

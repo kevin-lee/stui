@@ -188,13 +188,52 @@ object FilesSimulationSpec extends Properties {
       last(run(key(KeyCode.Down), key(KeyCode.Enter)))(s => Assertions.eqv(names(s.model), Vector("bin", "ghost", "home", "a.txt", "link"))),
     ),
     example(
-      "Ctrl+R and a release do nothing",
+      "Ctrl+L and a release do nothing",
       last(
         run(
           Event.key(KeyEvent.pressWith(KeyCode.Char('l'), KeyModifiers(KeyModifier.Control))),
           Event.key(KeyEvent.of(KeyCode.Char('l'), KeyModifiers.empty, KeyEventKind.Release)),
         )
       )(s => Assertions.eqv(s.model.cwd, "/")),
+    ),
+    example(
+      "two Backspaces in one batch select the directory left, as in two batches",
+      Result.all(
+        List(
+          last(
+            Simulator.run(
+              app,
+              env,
+              Vector(
+                Simulator.Step.advance(Duration.Zero),
+                Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter)),
+                Simulator.Step.events(key(KeyCode.Backspace), key(KeyCode.Backspace)),
+              ),
+              ManualScheduler.of(0.millis),
+            )
+          )(s => Assertions.eqv((s.model.cwd, Files.selected(s.model).map(_.name)), ("/", "home".some))),
+          last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter), key(KeyCode.Backspace), key(KeyCode.Backspace)))(s =>
+            Assertions.eqv((s.model.cwd, Files.selected(s.model).map(_.name)), ("/", "home".some))
+          ),
+        )
+      ),
+    ),
+    example(
+      "r keeps the selected entry",
+      last(run(key(KeyCode.Down), key(KeyCode.Char('r'))))(s => Assertions.eqv(Files.selected(s.model).map(_.name), "ghost".some)),
+    ),
+    example(
+      "Alt+Q does not quit and Ctrl+Shift+C does",
+      Result.all(
+        List(
+          last(run(Event.key(KeyEvent.pressWith(KeyCode.Char('q'), KeyModifiers(KeyModifier.Alt)))))(s =>
+            Assertions.eqv(s.model.exit, none[String])
+          ),
+          last(run(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift, KeyModifier.Control)))))(s =>
+            Assertions.eqv(s.model.exit, "interrupted".some)
+          ),
+        )
+      ),
     ),
   )
 

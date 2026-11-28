@@ -1,6 +1,8 @@
 package stui.examples
 
+import java.io.IOException
 import java.nio.file.{FileSystemException, Files as NioFiles, Path, Paths}
+import java.nio.file.attribute.BasicFileAttributes
 import scala.jdk.CollectionConverters.*
 import scala.util.{Try, Using}
 
@@ -28,23 +30,27 @@ object Platform {
       .left
       .map(messageOf)
 
-  /** The `java.nio.file` exceptions carry only the path as their message, so the class name and the reason are added. */
-  private def messageOf(error: Throwable): String = error match {
+  /** The error text of a listing: the `java.nio.file` exceptions carry only the path as their message, so the class name and the
+    * reason are added, and any other `IOException` (Scala Native reports some errors, a link loop among them, as a plain one) gets its
+    * class name in front.
+    */
+  private[examples] def messageOf(error: Throwable): String = error match {
     case e: FileSystemException =>
       val reason = Option(e.getReason).fold("")(r => s" ($r)")
       s"${e.getClass.getSimpleName}: ${Option(e.getFile).getOrElse("")}$reason"
+    case e: IOException => s"${e.getClass.getSimpleName}: ${Files.messageOf(e)}"
     case other => Files.messageOf(other)
   }
 
-  /* `isDirectory` and `isRegularFile` follow symbolic links, and each entry is classified inside its own `Try`, so an entry whose size
-   * cannot be read (deleted after the directory was read) is `Other` and the rest of the directory still lists. */
+  /* One attribute read per entry, following symbolic links (as Node's `statSync` does), inside its own `Try`: an entry that cannot be
+   * read (a broken link, a permission error, a file deleted after the directory was read) is `Other` and the rest still lists. */
   private def entryOf(child: Path): Files.Entry = {
     val name = Option(child.getFileName).fold(child.toString)(_.toString)
-    Try {
-      if (NioFiles.isDirectory(child)) Files.Entry(name, Files.EntryKind.Directory, 0L)
-      else if (NioFiles.isRegularFile(child)) Files.Entry(name, Files.EntryKind.File, NioFiles.size(child))
-      else Files.Entry(name, Files.EntryKind.Other, 0L)
-    }.getOrElse(Files.Entry(name, Files.EntryKind.Other, 0L))
+    Try(NioFiles.readAttributes(child, classOf[BasicFileAttributes])).toOption match {
+      case Some(attributes) if attributes.isDirectory => Files.Entry(name, Files.EntryKind.Directory, 0L)
+      case Some(attributes) if attributes.isRegularFile => Files.Entry(name, Files.EntryKind.File, attributes.size)
+      case _ => Files.Entry(name, Files.EntryKind.Other, 0L)
+    }
   }
 
 }

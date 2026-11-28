@@ -257,6 +257,30 @@ object TextInputSpec extends Properties {
               Assertions.eqv(frame.cursor.map(_.x.value), (column - corrected.scroll.value).some)
           },
         ).withTests(500),
+        example(
+          "a caret inside a cluster and a caret on the next boundary scroll the same",
+          Result.all(
+            List(1, 2).map(caret =>
+              drawn(TextInput.default, 2, TextInputState("e\u0301\uD55C", NonNegInt.from(caret).getOrElse(nn(0)), nn(0))) match {
+                case (frame, corrected) =>
+                  Result.all(
+                    List(
+                      Assertions.eqv(corrected.scroll, nn(1)),
+                      Assertions.eqv(frame.cursor, Position(nn(0), nn(0)).some),
+                      Assertions.grid(frame.buffer, Vector("\uD55C")),
+                    )
+                  )
+              }
+            )
+          ),
+        ),
+        example(
+          "a stale scroll is kept when the caret is still in view (the clamp counts one cell for an end caret)",
+          drawn(TextInput.default, 5, TextInputState("0123456789", nn(7), nn(6))) match {
+            case (frame, corrected) =>
+              Result.all(List(Assertions.grid(frame.buffer, Vector("6789 ")), Assertions.eqv(corrected.scroll, nn(6))))
+          },
+        ),
       )
 
   /** Offsets in the small range, near `Int.MaxValue`, and anywhere. */

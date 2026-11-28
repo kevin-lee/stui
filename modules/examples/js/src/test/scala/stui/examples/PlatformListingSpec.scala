@@ -48,17 +48,20 @@ object PlatformListingSpec extends Properties {
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private lazy val os: FixtureOs = DemoProcess.getBuiltinModule("os").asInstanceOf[FixtureOs] // scalafix:ok DisableSyntax.asInstanceOf
 
-  /* the fixture: a directory, a five-byte file, a link to each, and a broken link, removed afterwards even when the check throws */
+  /* the fixture: a directory, a five-byte file, a link to each, and a broken link, built and checked inside one `Try` and removed
+   * afterwards even when building or checking throws */
   private def withFixture(check: String => Result): Result = {
     val root   = fs.mkdtempSync(Files.childOf(os.tmpdir(), "stui-listing-"))
-    fs.mkdirSync(Files.childOf(root, "sub")): Unit
-    fs.writeFileSync(Files.childOf(root, "f.txt"), "hello")
-    fs.symlinkSync(Files.childOf(root, "sub"), Files.childOf(root, "ld"))
-    fs.symlinkSync(Files.childOf(root, "f.txt"), Files.childOf(root, "lf"))
-    fs.symlinkSync(Files.childOf(root, "nope"), Files.childOf(root, "broken"))
-    val result = Try(check(root))
+    val result = Try {
+      fs.mkdirSync(Files.childOf(root, "sub")): Unit
+      fs.writeFileSync(Files.childOf(root, "f.txt"), "hello")
+      fs.symlinkSync(Files.childOf(root, "sub"), Files.childOf(root, "ld"))
+      fs.symlinkSync(Files.childOf(root, "f.txt"), Files.childOf(root, "lf"))
+      fs.symlinkSync(Files.childOf(root, "nope"), Files.childOf(root, "broken"))
+      check(root)
+    }
     fs.rmSync(root, js.Dynamic.literal(recursive = true, force = true))
-    result.fold(error => Result.failure.log(s"the check threw ${error.toString}"), identity)
+    result.fold(error => Result.failure.log(s"the fixture or the check threw ${error.toString}"), identity)
   }
 
   override def tests: List[Test] = List(

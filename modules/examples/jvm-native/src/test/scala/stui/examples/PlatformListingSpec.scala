@@ -6,7 +6,8 @@ import hedgehog.runner.*
 import stui.examples.Files.{Entry, EntryKind}
 import stui.testkit.Assertions
 
-import java.nio.file.{Files as NioFiles, Path}
+import java.io.IOException
+import java.nio.file.{FileSystemException, Files as NioFiles, Path}
 import scala.util.Try
 
 /** The JVM and Native directory listing over `java.nio.file` (M3e, issue 37): kinds and sizes of real entries in a temporary
@@ -17,19 +18,21 @@ import scala.util.Try
   */
 object PlatformListingSpec extends Properties {
 
-  /* the fixture: a directory, a five-byte file, a link to each, and a broken link, removed afterwards even when the check throws */
+  /* the fixture: a directory, a five-byte file, a link to each, and a broken link, built and checked inside one `Try` and removed
+   * afterwards even when building or checking throws */
   private def withFixture(check: Path => Result): Result = {
     val root   = NioFiles.createTempDirectory("stui-listing")
-    val sub    = NioFiles.createDirectory(root.resolve("sub"))
-    val file   = NioFiles.write(root.resolve("f.txt"), "hello".getBytes("UTF-8"))
-    val links  = List(
-      NioFiles.createSymbolicLink(root.resolve("ld"), sub),
-      NioFiles.createSymbolicLink(root.resolve("lf"), file),
-      NioFiles.createSymbolicLink(root.resolve("broken"), root.resolve("nope")),
-    )
-    val result = Try(check(root))
-    (links ++ List(file, sub, root)).foreach(path => NioFiles.deleteIfExists(path): Unit)
-    result.fold(error => Result.failure.log(s"the check threw ${error.toString}"), identity)
+    val paths  = List("ld", "lf", "broken", "f.txt", "sub").map(name => root.resolve(name))
+    val result = Try {
+      NioFiles.createDirectory(root.resolve("sub")): Unit
+      NioFiles.write(root.resolve("f.txt"), "hello".getBytes("UTF-8")): Unit
+      NioFiles.createSymbolicLink(root.resolve("ld"), root.resolve("sub")): Unit
+      NioFiles.createSymbolicLink(root.resolve("lf"), root.resolve("f.txt")): Unit
+      NioFiles.createSymbolicLink(root.resolve("broken"), root.resolve("nope")): Unit
+      check(root)
+    }
+    (root :: paths.reverse).reverse.foreach(path => NioFiles.deleteIfExists(path): Unit)
+    result.fold(error => Result.failure.log(s"the fixture or the check threw ${error.toString}"), identity)
   }
 
   override def tests: List[Test] = List(
@@ -52,9 +55,21 @@ object PlatformListingSpec extends Properties {
       "a missing directory is an error that names the exception and the path",
       withFixture(root =>
         Platform.listing(root.resolve("missing").toString) match {
-          case Left(message) => Result.assert(message.startsWith("NoSuchFileException: ")).log(message)
+          case Left(message) =>
+            Result
+              .assert(message.startsWith("NoSuchFileException: ") && message.endsWith(root.resolve("missing").toString))
+              .log(message)
           case Right(entries) => Result.failure.log(s"listed a missing directory: ${entries.show}")
         }
+      ),
+    ),
+    example(
+      "the error text names the exception class, the file, and the reason",
+      Result.all(
+        List(
+          Assertions.eqv(Platform.messageOf(new FileSystemException("/a/b", "", "busy")), "FileSystemException: /a/b (busy)"),
+          Assertions.eqv(Platform.messageOf(new IOException("loop")), "IOException: loop"),
+        )
       ),
     ),
     example(

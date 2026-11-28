@@ -24,7 +24,8 @@ import stui.unicode.Graphemes
   * the end), the shared scrolling rules of design doc 6.6. Each cluster is written alone, so no two clusters can join on the canvas,
   * and a cluster cut by either edge of the field is not drawn (its cells stay blank, the `ScrollView` rule). A caret inside a cluster
   * (after a partly typed cluster, decision C1) draws at the end column of that cluster. A text of display width 0 (empty, or only
-  * zero-width clusters) shows `placeholder` in `placeholderStyle`. The field is the first row of the inner area. The widget owns its area (style patch, block),
+  * zero-width clusters) shows `placeholder` in `placeholderStyle`. The field is the first row of the inner area. The widget owns its
+  * area (style patch, block),
   * so it does not implement `Measurable` (design doc 6.4, R3).
   *
   * @author Kevin Lee
@@ -68,11 +69,11 @@ final case class TextInput(
     val widths     = Array.tabulate(clusters)(i => math.min(2, canvas.policy.clusterWidth(text, boundaries(i), boundaries(i + 1))))
     val columns    = widths.scanLeft(0)(_ + _)
     val textWidth  = columns(clusters)
-    val caretIndex = boundaries.indexWhere(_ === s.caret.value)
-    /* a caret inside a cluster (decision C1) draws at the end column of that cluster */
-    val caretCol   =
-      if (caretIndex >= 0) columns(caretIndex) else columns(math.max(0, boundaries.indexWhere(_ > s.caret.value)))
-    val extent     = if (caretIndex < 0 || caretIndex >= clusters) 1 else math.max(1, widths(caretIndex))
+    /* the first boundary at or after the caret: the caret itself, or the end of the cluster it is inside (decision C1), one rule for
+     * the column and the extent (decision C2) */
+    val next       = math.max(0, boundaries.indexWhere(_ >= s.caret.value))
+    val caretCol   = columns(next)
+    val extent     = if (next >= clusters) 1 else math.max(1, widths(next))
     val viewport   = field.width
     val scroll     = Scrolling.reveal(
       Scrolling.clampOffset(s.scroll, NonNegInts.clamp(textWidth.toLong + 1L), viewport),
