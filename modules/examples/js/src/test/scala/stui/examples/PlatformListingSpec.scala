@@ -49,10 +49,10 @@ object PlatformListingSpec extends Properties {
   private lazy val os: FixtureOs = DemoProcess.getBuiltinModule("os").asInstanceOf[FixtureOs] // scalafix:ok DisableSyntax.asInstanceOf
 
   /* the fixture: a directory, a five-byte file, a link to each, and a broken link, built and checked inside one `Try` and removed
-   * afterwards even when building or checking throws */
+   * afterwards inside a second `Try`, so a throw while building, checking, or removing is a failure, not an exception */
   private def withFixture(check: String => Result): Result = {
-    val root   = fs.mkdtempSync(Files.childOf(os.tmpdir(), "stui-listing-"))
-    val result = Try {
+    val root    = fs.mkdtempSync(Files.childOf(os.tmpdir(), "stui-listing-"))
+    val result  = Try {
       fs.mkdirSync(Files.childOf(root, "sub")): Unit
       fs.writeFileSync(Files.childOf(root, "f.txt"), "hello")
       fs.symlinkSync(Files.childOf(root, "sub"), Files.childOf(root, "ld"))
@@ -60,8 +60,13 @@ object PlatformListingSpec extends Properties {
       fs.symlinkSync(Files.childOf(root, "nope"), Files.childOf(root, "broken"))
       check(root)
     }
-    fs.rmSync(root, js.Dynamic.literal(recursive = true, force = true))
-    result.fold(error => Result.failure.log(s"the fixture or the check threw ${error.toString}"), identity)
+    val cleaned = Try(fs.rmSync(root, js.Dynamic.literal(recursive = true, force = true)))
+    Result.all(
+      List(
+        result.fold(error => Result.failure.log(s"the fixture or the check threw ${error.toString}"), identity),
+        cleaned.fold(error => Result.failure.log(s"the cleanup threw ${error.toString}"), _ => Result.success),
+      )
+    )
   }
 
   override def tests: List[Test] = List(

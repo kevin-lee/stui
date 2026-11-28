@@ -512,6 +512,20 @@ object TextInputStateSpec extends Properties {
       "of is insert into an empty state, so it cleans a lone low half",
       Assertions.eqv(TextInputState.of("\uDE00b"), TextInputState("\uFFFDb", nn(2), nn(0))),
     ),
+    example(
+      "a non-ASCII letter that lowercases to a, e, u, or k is not a command",
+      /* U+212A KELVIN SIGN, whose lower case is the ASCII k */
+      Assertions.eqv(TextInputState.of("ab").moveLeft.onKey(ctrl('K')), none[TextInputState]),
+    ),
+    example(
+      "moveLeft and moveRight from an out-of-range caret clamp first",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState("ab", nn(5), nn(0)).moveLeft, TextInputState("ab", nn(1), nn(0))),
+          Assertions.eqv(TextInputState("ab", nn(5), nn(0)).moveRight, TextInputState("ab", nn(2), nn(0))),
+        )
+      ),
+    ),
   )
 
   /** UTF-16 units in hex, so a failing log with a lone surrogate prints cleanly. */

@@ -125,8 +125,10 @@ object TextInputState {
   private def isPrepend(cp: Int): Boolean = CodePointProperties.graphemeClusterBreak(cp) === CodePointProperties.Gcb.Prepend
 
   /** The largest boundary below `caret`, 0 when there is none. */
-  private def previousBoundary(text: String, caret: Int): Int = {
-    val boundaries = Graphemes.boundaries(text)
+  private def previousBoundary(text: String, caret: Int): Int = previousBoundaryIn(Graphemes.boundaries(text), caret)
+
+  /** The largest of `boundaries` below `caret`, 0 when there is none, for a caller that has the boundaries already. */
+  private def previousBoundaryIn(boundaries: Array[Int], caret: Int): Int = {
 
     @tailrec
     def loop(i: Int, best: Int): Int =
@@ -144,6 +146,9 @@ object TextInputState {
     List(KeyModifier.Control, KeyModifier.Alt, KeyModifier.Super, KeyModifier.Hyper, KeyModifier.Meta)
 
   private def isPlain(key: KeyEvent): Boolean = !commandModifiers.exists(key.modifiers.contains)
+
+  /** `c` is the ASCII letter `lower` in either case. */
+  private def isAsciiLetter(c: Char, lower: Char): Boolean = c === lower || c === lower.toUpper
 
   private def isControlOnly(key: KeyEvent): Boolean =
     key.modifiers.contains(KeyModifier.Control) && !commandModifiers.filterNot(_ === KeyModifier.Control).exists(key.modifiers.contains)
@@ -197,7 +202,7 @@ object TextInputState {
         val from       =
           if (!boundaries.contains(at)) lastPoint
           else {
-            val start = previousBoundary(text, at)
+            val start = previousBoundaryIn(boundaries, at)
             if (typedAlone(text, start, lastPoint)) lastPoint else start
           }
         TextInputState(text.substring(0, from) + text.substring(at), NonNegInts.clamp(from.toLong), base.scroll).normalized
@@ -258,11 +263,12 @@ object TextInputState {
       } else {
         key.code match {
           case KeyCode.Char(c) if isPlain(key) => state.insert(c.toString).some
-          /* either case: under the kitty keyboard protocol Ctrl+A with Caps Lock or Shift arrives as `A` with Shift and Control */
-          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'a' => state.home.some
-          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'e' => state.end.some
-          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'u' => state.deleteToStart.some
-          case KeyCode.Char(c) if isControlOnly(key) && c.toLower === 'k' => state.deleteToEnd.some
+          /* either case: under the kitty keyboard protocol Ctrl+A with Caps Lock or Shift arrives as `A` with Shift and Control.
+           * ASCII only, so U+212A KELVIN SIGN is not Ctrl+K. */
+          case KeyCode.Char(c) if isControlOnly(key) && isAsciiLetter(c, 'a') => state.home.some
+          case KeyCode.Char(c) if isControlOnly(key) && isAsciiLetter(c, 'e') => state.end.some
+          case KeyCode.Char(c) if isControlOnly(key) && isAsciiLetter(c, 'u') => state.deleteToStart.some
+          case KeyCode.Char(c) if isControlOnly(key) && isAsciiLetter(c, 'k') => state.deleteToEnd.some
           case KeyCode.Backspace if isPlain(key) => state.deleteBackward.some
           case KeyCode.Delete if isPlain(key) => state.deleteForward.some
           case KeyCode.Left if isPlain(key) => state.moveLeft.some
