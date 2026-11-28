@@ -24,9 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: "README counter equals Counter.scala - ${{ github.run_number }}"
-        run: python3 scripts/check-readme-counter.py
-
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -50,6 +47,11 @@ jobs:
         run: |
           java -version
           sbt -v clean scalafmtCheckAll scalafmtSbtCheck "scalafixAll --check"
+
+      # Runs even when an earlier lint step failed, so one CI run reports every lint problem (review cycle 5).
+      - name: "README counter equals Counter.scala - ${{ github.run_number }}"
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-readme-counter.py
 
   # One job per platform and OS (2026-08-30). Running every platform in one job exhausted the 16 GB Linux runner during
   # the Native test phase: sbt runs suites in parallel, the Scala Native test adapter starts one native process per parallel

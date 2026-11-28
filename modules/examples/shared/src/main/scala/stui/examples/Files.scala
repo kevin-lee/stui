@@ -22,9 +22,10 @@ import scala.util.Try
   * over the [[Listing]] function the application is given: the platforms pass `java.nio.file` (JVM, Native) or Node's `fs`, and the
   * simulator spec passes an in-memory tree. A tree widget is phase 2, so the listing is flat. Up / `k`, Down / `j`, Home, and End
   * move, Enter / Right / `l` open a directory, Backspace / Left / `h` go to the parent (selecting the directory left), `r` reloads,
-  * and `q` or Ctrl+C quit, each on a plain press ([[Keys]]). While a listing is pending, the keys wait in the model and are replayed
-  * in order when it arrives, so the result never depends on how keys fall into batches (decision C6). The selection is clamped to the
-  * entries in `update`. Paths are POSIX paths.
+  * and `q` or Ctrl+C quit, each on a plain press ([[Keys]]). While a listing is pending (the first listing, a directory opened, the
+  * parent, or a reload), the keys wait in the model, at most 256 of them with the newest dropped beyond that, and are replayed in
+  * order when it arrives or fails, so the result does not depend on how keys fall into batches (decisions C6 and C8). The selection is
+  * clamped to the entries in `update`. Paths are POSIX paths.
   * The listing runs synchronously when the task starts, before the batch presents, which keeps the example short: a large or remote
   * directory pauses input while it is read, and a real application would start the read on another thread or through an effect
   * runtime (design doc 8). Names are read as the platform decodes them, so on Linux a name that is not valid UTF-8 lists as `Other` on
@@ -81,14 +82,15 @@ object Files {
 
   private def label(entry: Entry): String = if (entry.kind === EntryKind.Directory) entry.name + "/" else entry.name
 
-  /** The model: the environment (for the border glyphs), the current directory, the directory the latest listing asked for, the keys
-    * waiting for that listing, the entries, the selection, the preview lines, the last listing error, and the exit reason once one was
-    * asked for.
+  /** The model: the environment (for the border glyphs), the current directory, the directory the latest listing asked for, whether
+    * that listing is still pending, the keys waiting for it, the entries, the selection, the preview lines, the last listing error,
+    * and the exit reason once one was asked for.
     */
   final case class State(
     env: AppEnv,
     cwd: String,
     target: String,
+    pending: Boolean,
     queued: Vector[KeyEvent],
     entries: Vector[Entry],
     list: Selection,
@@ -150,11 +152,12 @@ object Files {
   /** The most keys kept while a listing is pending; further keys are dropped. */
   private val MaxQueued: Int = 256
 
-  /** A key: while a listing is pending (`target` is not yet `cwd`), it waits in `queued` and is replayed once the listing arrives,
-    * so the result never depends on how keys fall into batches (decision C6); otherwise it acts at once.
+  /** A key: while a listing is pending, it waits in `queued` (the newest dropped beyond [[MaxQueued]]) and is replayed once the
+    * listing arrives or fails, so the result does not depend on how keys fall into batches (decisions C6 and C8). Otherwise it acts at
+    * once.
     */
   private def key(listing: Listing, state: State, key: KeyEvent): (State, Cmd[Msg]) =
-    if (state.target =!= state.cwd) (if (state.queued.lengthIs >= MaxQueued) state else state.copy(queued = state.queued :+ key), Cmd.none)
+    if (state.pending) (if (state.queued.lengthIs >= MaxQueued) state else state.copy(queued = state.queued :+ key), Cmd.none)
     else act(listing, state, key)
 
   /** `state` with its queued keys replayed in order, after `first`; a replayed key that starts a listing queues the rest again. */
@@ -175,12 +178,14 @@ object Files {
       selected(state) match {
         case Some(entry) if entry.kind === EntryKind.Directory =>
           val child = childOf(state.cwd, entry.name)
-          (state.copy(target = child), listCmd(listing, child))
+          (state.copy(target = child, pending = true), listCmd(listing, child))
         case _ => (state, Cmd.none)
       }
     case KeyCode.Backspace | KeyCode.Left | KeyCode.Char('h') =>
-      parentOf(state.target).fold((state, Cmd.none: Cmd[Msg]))(parent => (state.copy(target = parent), listCmd(listing, parent)))
-    case KeyCode.Char('r') => (state, listCmd(listing, state.target))
+      parentOf(state.target).fold((state, Cmd.none: Cmd[Msg]))(parent =>
+        (state.copy(target = parent, pending = true), listCmd(listing, parent))
+      )
+    case KeyCode.Char('r') => (state.copy(pending = true), listCmd(listing, state.target))
     case _ => (state, Cmd.none)
   }
 
@@ -213,6 +218,7 @@ object Files {
           env,
           root,
           root,
+          true,
           Vector.empty[KeyEvent],
           Vector.empty[Entry],
           Selection.first,
@@ -233,8 +239,8 @@ object Files {
     override def update(state: State, msg: Msg): (State, Cmd[Msg]) = msg match {
       case Msg.Quit(reason) => (state.copy(exit = reason.some), Cmd.exit)
       case Msg.Key(event) => key(listing, state, event)
-      /* a listing that an older key asked for is dropped, only the latest target is shown (decision C4) */
-      case Msg.Listed(path, _) if path =!= state.target => (state, Cmd.none)
+      /* only the pending listing of the latest target is shown, any other listing is dropped (decisions C4 and C8) */
+      case Msg.Listed(path, _) if !state.pending || path =!= state.target => (state, Cmd.none)
       case Msg.Listed(path, Right(entries)) =>
         val listed = sorted(entries)
         /* a new listing of the current directory (a reload) keeps the selected entry by name, a listing of an ancestor of the current
@@ -249,11 +255,12 @@ object Files {
             .map(name => listed.indexWhere(_.name === name))
             .filter(_ >= 0)
             .fold(Selection.first)(i => Selection.at(NonNegInts.clamp(i.toLong)))
-        previewed(listing, state.copy(cwd = path, entries = listed, list = start, error = none[String])) match {
+        previewed(listing, state.copy(cwd = path, pending = false, entries = listed, list = start, error = none[String])) match {
           case (shown, preview) => replayed(listing, shown, preview)
         }
       /* a failed listing keeps the current directory, which becomes the target again */
-      case Msg.Listed(_, Left(message)) => replayed(listing, state.copy(error = message.some, target = state.cwd), Cmd.none)
+      case Msg.Listed(_, Left(message)) =>
+        replayed(listing, state.copy(error = message.some, target = state.cwd, pending = false), Cmd.none)
       case Msg.Previewed(path, result) =>
         val current = selected(state).map(entry => childOf(state.cwd, entry.name))
         if (current.exists(_ === path)) (state.copy(preview = result.fold(Vector(_), entries => sorted(entries).map(label))), Cmd.none)
