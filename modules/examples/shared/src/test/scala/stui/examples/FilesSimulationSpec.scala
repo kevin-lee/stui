@@ -7,7 +7,7 @@ import refined4s.types.numeric.NonNegInt
 import stui.app.{AppEnv, Simulator}
 import stui.core.buffer.Buffer
 import stui.core.capability.Capabilities
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier, KeyModifiers}
+import stui.core.event.{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifiers}
 import stui.core.geometry.Size
 import stui.core.spi.ScreenMode
 import stui.examples.Files.{Entry, EntryKind}
@@ -157,6 +157,45 @@ object FilesSimulationSpec extends Properties {
     example("childOf joins under a directory", Assertions.eqv(Files.childOf("/a", "x"), "/a/x")),
     example("resolve joins a relative path and normalises it", Assertions.eqv(Files.resolve("/a", "b/../c"), "/a/c")),
     example("resolve keeps an absolute path", Assertions.eqv(Files.resolve("/a", "/z"), "/z")),
+    example(
+      "End then Up selects the same entry in one batch as in two",
+      Result.all(
+        List(
+          last(
+            Simulator.run(
+              app,
+              env,
+              Vector(Simulator.Step.advance(Duration.Zero), Simulator.Step.events(key(KeyCode.End), key(KeyCode.Up))),
+              ManualScheduler.of(0.millis),
+            )
+          )(s => Assertions.eqv((s.model.list.selected, s.model.preview), (NonNegInt(3).some, Vector("file, 12 bytes")))),
+          last(run(key(KeyCode.End), key(KeyCode.Up)))(s =>
+            Assertions.eqv((s.model.list.selected, s.model.preview), (NonNegInt(3).some, Vector("file, 12 bytes")))
+          ),
+        )
+      ),
+    ),
+    example(
+      "going up selects the directory we came from",
+      last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter), key(KeyCode.Backspace)))(s =>
+        Result.all(
+          List(Assertions.eqv(s.model.cwd, "/"), Assertions.eqv(Files.selected(s.model).map(_.name), "home".some))
+        )
+      ),
+    ),
+    example(
+      "a failed listing keeps the entries it had",
+      last(run(key(KeyCode.Down), key(KeyCode.Enter)))(s => Assertions.eqv(names(s.model), Vector("bin", "ghost", "home", "a.txt", "link"))),
+    ),
+    example(
+      "Ctrl+R and a release do nothing",
+      last(
+        run(
+          Event.key(KeyEvent.pressWith(KeyCode.Char('l'), KeyModifiers(KeyModifier.Control))),
+          Event.key(KeyEvent.of(KeyCode.Char('l'), KeyModifiers.empty, KeyEventKind.Release)),
+        )
+      )(s => Assertions.eqv(s.model.cwd, "/")),
+    ),
   )
 
 }

@@ -11,10 +11,13 @@ import stui.unicode.Graphemes
 import scala.annotation.tailrec
 
 /** What a [[TextInput]] remembers between frames (M3e, issue 37): the single-line `text`, the `caret` as a UTF-16 offset into it, and
-  * `scroll`, the first visible display column. The caret always ends on an extended grapheme cluster boundary: every operation and
-  * the render correction snap it forward to the next boundary, because an insertion can join clusters (U+FE0F after ❤ joins the
-  * cluster before it), so an offset survives where a cluster index would point at the wrong cluster. The operations are pure and
-  * need no width policy; the scroll is corrected by [[TextInput.render]], which measures widths.
+  * `scroll`, the first visible display column. The caret is always in `0..text.length` and never between the two halves of a surrogate
+  * pair ([[normalized]]). It may sit inside an extended grapheme cluster: [[insert]] puts it right after the inserted text even when
+  * that text joined the cluster after it, so typing a cluster one UTF-16 unit at a time (an emoji picker or an input-method commit
+  * arrives that way) gives exactly the text that inserting it whole gives (review cycle 1, decision C1). The moves go to cluster
+  * boundaries, so the next move leaves a caret that is inside a cluster. The operations are pure and need no width policy; the scroll
+  * is corrected by [[TextInput.render]], which measures widths. The constructor does not sanitise: [[of]] and [[insert]] do, so an
+  * application that builds a state directly owns what its text contains.
   *
   * @author Kevin Lee
   * @since 2026-11-28
@@ -32,18 +35,28 @@ object TextInputState {
     TextInputState(clean, NonNegInts.clamp(clean.length.toLong), NonNegInt(0))
   }
 
-  /** The text a single-line field keeps: `"\r\n"` becomes one space, each of `\t`, `\n`, and `\r` becomes a space, and every other
-    * C0 control, DEL, and C1 control is dropped. Format characters such as U+200D (ZWJ) and U+FE0F (VS16) are kept, because emoji
-    * sequences need them.
+  /** The text a single-line field keeps: `"\r\n"` becomes one space, each line break (`\n`, `\r`, U+0085, U+2028, U+2029) and `\t`
+    * becomes a space, and every other C0 control, DEL, and C1 control is dropped. Format characters are kept: U+200D (ZWJ) and U+FE0F
+    * (VS16) because emoji sequences need them, and the bidirectional controls because right-to-left text needs them. None of them
+    * reaches the terminal, because the canvas draws no zero-width cluster.
     */
   def sanitized(text: String): String =
     text
       .replace("\r\n", " ")
       .flatMap {
-        case '\t' | '\n' | '\r' => " "
+        case '\t' | '\n' | '\r' | '\u0085' | '\u2028' | '\u2029' => " "
         case c if c < ' ' || c.toInt === 0x7f || (c.toInt >= 0x80 && c.toInt <= 0x9f) => ""
         case c => c.toString
       }
+
+  /** `caret` clamped into `0..text.length` and stepped forward off the middle of a surrogate pair. */
+  def normalize(text: String, caret: Int): NonNegInt = {
+    val clamped = math.max(0, math.min(caret, text.length))
+    val inPair  =
+      clamped > 0 && clamped < text.length && Character.isHighSurrogate(text.charAt(clamped - 1)) &&
+        Character.isLowSurrogate(text.charAt(clamped))
+    NonNegInts.clamp((if (inPair) clamped + 1 else clamped).toLong)
+  }
 
   /** `caret` clamped into `0..text.length`, then moved forward to the nearest cluster boundary at or after it. */
   def snap(text: String, caret: Int): NonNegInt = {
@@ -81,54 +94,57 @@ object TextInputState {
     /** The text. */
     def value: String = state.text
 
-    /** The caret moved forward to a cluster boundary ([[snap]]). */
-    def snapped: TextInputState = state.copy(caret = snap(state.text, state.caret.value))
+    /** The caret clamped and stepped off the middle of a surrogate pair ([[normalize]]). */
+    def normalized: TextInputState = state.copy(caret = normalize(state.text, state.caret.value))
 
-    /** Splices the [[sanitized]] `s` in at the caret and moves the caret past it. This is the one entry point for text: typed keys,
-      * pastes, and an application's own text all come through here, so a phase-2 Hangul composer can sit in front of it (design doc
-      * 13, M3e).
+    /** Splices the [[sanitized]] `s` in at the caret and puts the caret right after it, even when the inserted text joined the cluster
+      * after it, so inserting a string unit by unit and inserting it whole give the same state. This is the one entry point for text:
+      * typed keys, pastes, and an application's own text all come through here, so a phase-2 Hangul composer can sit in front of it
+      * (design doc 13, M3e).
       */
     def insert(s: String): TextInputState = {
-      val base  = state.snapped
+      val base  = state.normalized
       val clean = sanitized(s)
       val at    = base.caret.value
       val text  = base.text.substring(0, at) + clean + base.text.substring(at)
-      TextInputState(text, NonNegInts.clamp(at.toLong + clean.length.toLong), base.scroll).snapped
+      TextInputState(text, NonNegInts.clamp(at.toLong + clean.length.toLong), base.scroll).normalized
     }
 
-    /** Removes the cluster before the caret (nothing at the start). */
+    /** Removes the text from the previous cluster boundary to the caret: the cluster before the caret, or the part of the caret's own
+      * cluster typed before it (nothing at the start).
+      */
     def deleteBackward: TextInputState = {
-      val base = state.snapped
+      val base = state.normalized
       val at   = base.caret.value
       if (at === 0) {
         base
       } else {
         val from = previousBoundary(base.text, at)
-        TextInputState(base.text.substring(0, from) + base.text.substring(at), NonNegInts.clamp(from.toLong), base.scroll).snapped
+        TextInputState(base.text.substring(0, from) + base.text.substring(at), NonNegInts.clamp(from.toLong), base.scroll).normalized
       }
     }
 
-    /** Removes the cluster after the caret (nothing at the end). */
+    /** Removes the text from the caret to the next cluster boundary (nothing at the end). */
     def deleteForward: TextInputState = {
-      val base = state.snapped
+      val base = state.normalized
       val at   = base.caret.value
       if (at >= base.text.length) {
         base
       } else {
         val to = nextBoundary(base.text, at)
-        base.copy(text = base.text.substring(0, at) + base.text.substring(to)).snapped
+        base.copy(text = base.text.substring(0, at) + base.text.substring(to)).normalized
       }
     }
 
     /** The caret to the previous cluster boundary (unchanged at the start). */
     def moveLeft: TextInputState = {
-      val base = state.snapped
+      val base = state.normalized
       base.copy(caret = NonNegInts.clamp(previousBoundary(base.text, base.caret.value).toLong))
     }
 
     /** The caret to the next cluster boundary (unchanged at the end). */
     def moveRight: TextInputState = {
-      val base = state.snapped
+      val base = state.normalized
       base.copy(caret = NonNegInts.clamp(nextBoundary(base.text, base.caret.value).toLong))
     }
 
@@ -140,14 +156,14 @@ object TextInputState {
 
     /** Removes everything before the caret (Ctrl+U). */
     def deleteToStart: TextInputState = {
-      val base = state.snapped
-      base.copy(text = base.text.substring(base.caret.value), caret = NonNegInt(0)).snapped
+      val base = state.normalized
+      base.copy(text = base.text.substring(base.caret.value), caret = NonNegInt(0))
     }
 
     /** Removes everything from the caret to the end (Ctrl+K). */
     def deleteToEnd: TextInputState = {
-      val base = state.snapped
-      base.copy(text = base.text.substring(0, base.caret.value)).snapped
+      val base = state.normalized
+      base.copy(text = base.text.substring(0, base.caret.value))
     }
 
     /** The default key map, `None` when the key is not a text-editing key, so the application can route it elsewhere. A release is

@@ -11,8 +11,10 @@ import stui.unicode.Graphemes
 import stui.widgets.TextInputState.*
 import stui.widgets.gen.WidgetGens
 
-/** The [[TextInputState]] editing laws (M3e, issue 37): the caret always ends on a cluster boundary, no control reaches the text, the
-  * moves invert each other, the ASCII round trip, and the cluster-correct examples (surrogate halves, VS16, a joining mark).
+/** The [[TextInputState]] editing laws (M3e, issue 37, review cycle 1): the caret stays in range and never splits a surrogate pair,
+  * typing a string unit by unit equals inserting it whole (decision C1), the moves land on cluster boundaries and invert each other, no
+  * control reaches the text, the ASCII round trip, and the cluster-correct examples (surrogate halves, VS16, a joining mark, a flag, a
+  * ZWJ family, a prepend, and jamo typed in front of existing text).
   *
   * @author Kevin Lee
   * @since 2026-11-28
@@ -32,6 +34,45 @@ object TextInputStateSpec extends Properties {
     Result
       .assert(Graphemes.boundaries(state.text).contains(state.caret.value) && state.caret.value <= state.text.length)
       .log(s"caret ${state.caret.value.toString} not on a boundary of ${state.text.show}")
+
+  /** The caret invariant of decision C1: in `0..text.length`, never between the two halves of a surrogate pair. */
+  private def wellPlaced(state: TextInputState): Result = {
+    val c      = state.caret.value
+    val inPair =
+      c > 0 && c < state.text.length && Character.isHighSurrogate(state.text.charAt(c - 1)) &&
+        Character.isLowSurrogate(state.text.charAt(c))
+    Result
+      .assert(c <= state.text.length && !inPair)
+      .log(s"caret ${c.toString} out of range or inside a surrogate pair of ${state.text.show}")
+  }
+
+  private def cps(codePoints: Int*): String =
+    codePoints.foldLeft(new java.lang.StringBuilder)((builder, cp) => builder.appendCodePoint(cp)).toString
+
+  /** Types `s` one UTF-16 unit at a time, the way the decoder delivers it. */
+  private def typedString(state: TextInputState, s: String): TextInputState =
+    s.foldLeft(state)((acc, c) => acc.onKey(press(KeyCode.Char(c))).getOrElse(acc))
+
+  /** Texts that join across an insertion or a deletion: flags, ZWJ sequences, jamo, prepends, and marks. */
+  private val joining: Gen[String] =
+    Gen.element1(
+      cps(0x1f1f0, 0x1f1f7),
+      cps(0x1f1fa, 0x1f1f8),
+      cps(0x1f1fa),
+      cps(0x1f468, 0x200d),
+      cps(0x1f600),
+      cps(0x1100),
+      cps(0x1161),
+      cps(0x11a8),
+      cps(0xd55c),
+      cps(0x0600),
+      cps(0x0301),
+      "x",
+    )
+
+  /** Nasty text mixed with joining pieces, sanitised as `insert` keeps it. */
+  private val joinText: Gen[String] =
+    Gen.choice1(NastyGens.text(Range.linear(0, 6)), joining.list(Range.linear(0, 4)).map(_.mkString)).map(TextInputState.sanitized)
 
   private val grinning: String = new String(Character.toChars(0x1f600))
 
@@ -58,7 +99,9 @@ object TextInputStateSpec extends Properties {
   /** Named pure operations, so a failure log shows the sequence. */
   private val operation: Gen[(String, TextInputState => TextInputState)] =
     Gen.frequency1(
-      3 -> NastyGens.text(Range.linear(0, 3)).map(s => (s"insert ${s.show}", (state: TextInputState) => state.insert(s))),
+      3 -> Gen
+        .choice1(NastyGens.text(Range.linear(0, 3)), joining)
+        .map(s => (s"insert ${s.show}", (state: TextInputState) => state.insert(s))),
       1 -> Gen.element1(
         ("deleteBackward", (s: TextInputState) => s.deleteBackward),
         ("deleteForward", (s: TextInputState) => s.deleteForward),
@@ -76,21 +119,38 @@ object TextInputStateSpec extends Properties {
 
   override def tests: List[Test] = List(
     property(
-      "every operation leaves the caret on a cluster boundary",
+      "every operation keeps the caret in range and off the middle of a surrogate pair",
       for {
         start <- WidgetGens.textInputState.forAll
         ops   <- operation.list(Range.linear(1, 20)).forAll
       } yield {
         val end = ops.foldLeft(start)((s, op) => op._2(s))
-        onBoundary(end).log(ops.map(_._1).mkString(", "))
+        wellPlaced(end).log(ops.map(_._1).mkString(", "))
       },
     ),
     property(
-      "every key sequence leaves the caret on a cluster boundary",
+      "every key sequence keeps the caret in range and off the middle of a surrogate pair",
       for {
         start <- WidgetGens.textInputState.forAll
         keys  <- key.list(Range.linear(1, 30)).forAll
-      } yield onBoundary(keys.foldLeft(start.snapped)((s, k) => s.onKey(k).getOrElse(s))),
+      } yield wellPlaced(keys.foldLeft(start.normalized)((s, k) => s.onKey(k).getOrElse(s))),
+    ),
+    property(
+      "moveLeft and moveRight land on a cluster boundary from any caret",
+      for {
+        start <- WidgetGens.textInputState.forAll
+      } yield Result.all(List(onBoundary(start.moveLeft), onBoundary(start.moveRight))),
+    ),
+    property(
+      "typing a string one unit at a time equals inserting it whole, from any caret",
+      for {
+        text  <- joinText.forAll
+        caret <- Gen.int(Range.linear(0, text.length)).forAll
+        s     <- joinText.forAll
+      } yield {
+        val start = TextInputState(text, NonNegInt.from(caret).getOrElse(nn(0)), nn(0)).normalized
+        Assertions.eqv(typedString(start, s), start.insert(s))
+      },
     ),
     property(
       "no C0, DEL, or C1 control reaches the text through insert",
@@ -106,7 +166,7 @@ object TextInputStateSpec extends Properties {
       for {
         start <- WidgetGens.textInputState.forAll
       } yield {
-        val s = start.snapped
+        val s = start.copy(caret = TextInputState.snap(start.text, start.caret.value))
         if (s.caret.value > 0) Assertions.eqv(s.moveLeft.moveRight, s) else Result.success
       },
     ),
@@ -131,8 +191,66 @@ object TextInputStateSpec extends Properties {
       Assertions.eqv(typed(TextInputState.empty, '❤', '️'), TextInputState("❤️", nn(2), nn(0))),
     ),
     example(
-      "a base inserted before a lone mark joins it and the caret snaps past the cluster",
-      Assertions.eqv(TextInputState("́", nn(0), nn(0)).insert("e"), TextInputState("é", nn(2), nn(0))),
+      "a base inserted before a lone mark joins it and the caret stays right after the base",
+      Assertions.eqv(TextInputState(cps(0x0301), nn(0), nn(0)).insert("e"), TextInputState("e" + cps(0x0301), nn(1), nn(0))),
+    ),
+    example(
+      "a flag typed unit by unit in front of a flag keeps both flags",
+      Assertions.eqv(
+        typedString(TextInputState(cps(0x1f1f0, 0x1f1f7), nn(0), nn(0)), cps(0x1f1fa, 0x1f1f8)).text,
+        cps(0x1f1fa, 0x1f1f8, 0x1f1f0, 0x1f1f7),
+      ),
+    ),
+    example(
+      "a ZWJ family typed unit by unit in front of an emoji stays whole",
+      Assertions.eqv(
+        typedString(TextInputState(grinning, nn(0), nn(0)), cps(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467)).text,
+        cps(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467) + grinning,
+      ),
+    ),
+    example(
+      "a prepend and a digit typed in front of digits keep their order",
+      Assertions.eqv(typedString(TextInputState("12", nn(0), nn(0)), cps(0x0600) + "3").text, cps(0x0600) + "312"),
+    ),
+    example(
+      "jamo typed in front of a syllable keep their order",
+      Assertions.eqv(
+        typedString(TextInputState(cps(0xd55c), nn(0), nn(0)), cps(0x1100, 0x1161)).text,
+        cps(0x1100, 0x1161, 0xd55c),
+      ),
+    ),
+    example(
+      "Backspace after a partly typed flag removes only the typed half",
+      Assertions.eqv(
+        typedString(TextInputState(cps(0x1f1f0, 0x1f1f7), nn(0), nn(0)), cps(0x1f1fa)).deleteBackward,
+        TextInputState(cps(0x1f1f0, 0x1f1f7), nn(0), nn(0)),
+      ),
+    ),
+    example(
+      "a deletion that joins its neighbours keeps the caret where the deleted text was",
+      Result.all(
+        List(
+          Assertions.eqv(
+            TextInputState(cps(0x1100) + "x" + cps(0x1161), nn(2), nn(0)).deleteBackward,
+            TextInputState(cps(0x1100, 0x1161), nn(1), nn(0)),
+          ),
+          Assertions.eqv(
+            TextInputState(cps(0x1100) + "x" + cps(0x1161), nn(1), nn(0)).deleteForward,
+            TextInputState(cps(0x1100, 0x1161), nn(1), nn(0)),
+          ),
+        )
+      ),
+    ),
+    example(
+      "a caret between the halves of a pair is stepped past the pair",
+      Assertions.eqv(TextInputState(grinning, nn(1), nn(0)).normalized.caret, nn(2)),
+    ),
+    example(
+      "U+0085, U+2028, and U+2029 insert as spaces and the bidirectional controls are kept",
+      Assertions.eqv(
+        TextInputState.sanitized("a" + cps(0x85) + "b" + cps(0x2028) + "c" + cps(0x2029) + "d" + cps(0x202e) + "e"),
+        "a b c d" + cps(0x202e) + "e",
+      ),
     ),
     example(
       "Backspace after an emoji removes both halves",
@@ -221,7 +339,7 @@ object TextInputStateSpec extends Properties {
     ),
     example(
       "of sanitises the text and puts the caret at its end",
-      Assertions.eqv(TextInputState.of("a\tb\u0007c\u0085"), TextInputState("a bc", nn(4), nn(0))),
+      Assertions.eqv(TextInputState.of("a\tb\u0007c\u009b"), TextInputState("a bc", nn(4), nn(0))),
     ),
     example(
       "snap clamps past the end and moves out of a cluster",

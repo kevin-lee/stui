@@ -7,7 +7,7 @@ import refined4s.types.numeric.{NonNegInt, PosInt}
 import stui.app.{AppEnv, Simulator, SubKey}
 import stui.core.buffer.Buffer
 import stui.core.capability.Capabilities
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier, KeyModifiers}
+import stui.core.event.{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifiers}
 import stui.core.geometry.Size
 import stui.core.spi.ScreenMode
 import stui.testkit.{Assertions, ManualScheduler}
@@ -58,23 +58,25 @@ object AgentSimulationSpec extends Properties {
       ),
     ),
     example(
-      "four ticks stream four lines into the live pane",
-      last(run((send ++ Vector.fill(4)(tick))*))(s =>
+      "five ticks stream all five lines into the live pane",
+      last(run((send ++ Vector.fill(5)(tick))*))(s =>
         Result.all(
           List(
-            Assertions.eqv(s.model.live.lines.map(_.spans.map(_.content).mkString), Agent.script("hi").take(4)),
+            Assertions.eqv(s.model.live.lines.map(_.spans.map(_.content).mkString), Agent.script("hi")),
+            Assertions.eqv(s.prints.length, 0),
             /* the live pane has three inner rows and follows its tail, so the newest line is the one on screen */
-            Result.assert(Buffer.renderRows(s.frame.buffer).exists(_.contains("output checked"))).log("live pane"),
+            Result.assert(Buffer.renderRows(s.frame.buffer).exists(_.contains("done: 2 characters received"))).log("live pane"),
           )
         )
       ),
     ),
     example(
-      "the fifth tick prints the turn above the UI and ends the subscription",
-      last(run((send ++ Vector.fill(5)(tick))*))(s =>
+      "the tick after the last line prints the turn, clears the inline live pane, and ends the subscription",
+      last(run((send ++ Vector.fill(6)(tick))*))(s =>
         Result.all(
           List(
             Assertions.eqv(s.prints.length, 1),
+            Assertions.eqv(s.model.live.lines, Vector.empty[stui.core.text.Line]),
             Assertions.eqv(
               s.prints.headOption.map(print => Buffer.renderRows(print).take(2).map(_.trim)),
               Vector("turn 1", "> hi").some,
@@ -134,6 +136,41 @@ object AgentSimulationSpec extends Properties {
       last(run(events(char('한'), char('a'))))(s =>
         /* the prompt field's inner row is the third row from the bottom, its inner x is 1, 한a is three columns */
         Assertions.eqv(s.frame.cursor.map(p => (p.x.value, p.y.value)), (4, 7).some)
+      ),
+    ),
+    example(
+      "on the alternate screen the finished turn stays in the live pane",
+      last(
+        Simulator.run(
+          Agent.app,
+          AppEnv(Capabilities.conservative, ScreenMode.AlternateScreen, Size(NonNegInt(60), NonNegInt(12))),
+          send ++ Vector.fill(6)(tick),
+          ManualScheduler.of(0.millis),
+        )
+      )(s =>
+        Result.all(
+          List(
+            Assertions.eqv(s.model.live.lines.map(_.spans.map(_.content).mkString), Agent.script("hi")),
+            Assertions.eqv(s.model.run, none[Agent.Run]),
+          )
+        )
+      ),
+    ),
+    example(
+      "a release is ignored",
+      last(run(events(Event.key(KeyEvent.of(KeyCode.Char('h'), KeyModifiers.empty, KeyEventKind.Release)))))(s =>
+        Assertions.eqv(s.model.prompt.value, "")
+      ),
+    ),
+    example(
+      "a prompt longer than the field is stored scrolled, so the caret stays in view",
+      last(run(events((1 to 70).map(_ => char('x'))*)))(s =>
+        Result.all(
+          List(
+            Result.assert(s.model.prompt.scroll.value > 0).log(s"scroll ${s.model.prompt.scroll.value.toString}"),
+            Result.assert(s.frame.cursor.exists(p => p.x.value <= 58)).log(s"cursor ${s.frame.cursor.show}"),
+          )
+        )
       ),
     ),
   )

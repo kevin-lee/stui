@@ -50,6 +50,25 @@ object TextInputGoldensSpec extends Properties {
     ),
   )
 
-  override def tests: List[Test] = cases(BorderSet.plain, "plain") ++ cases(BorderSet.ascii, "ascii")
+  /** A five-column block, three inner columns: the second syllable of `한한` with the caret at 0 is cut by the right edge. */
+  private def rightEdge(set: BorderSet, name: String): Test =
+    example(
+      s"a wide syllable cut by the right edge stays blank and the border survives ($name)", {
+        val small = Rect(NonNegInt(0), NonNegInt(0), NonNegInt(5), NonNegInt(3))
+        val input = TextInput.default.withBlock(Block.bordered.withBorderSet(set))
+        val frame =
+          Frame.draw(Buffer.empty(small))(canvas => input.render(small, canvas, TextInputState("한한", NonNegInt(0), NonNegInt(0))): Unit)
+        val rows  =
+          if (set === BorderSet.ascii) Vector("+---+", "|한 |", "+---+")
+          else Vector("┌───┐", "│한 │", "└───┘")
+        Result.all(
+          List(Assertions.grid(frame.buffer, rows), Assertions.eqv(frame.cursor, Position(NonNegInt(1), NonNegInt(1)).some))
+        )
+      },
+    )
+
+  override def tests: List[Test] =
+    cases(BorderSet.plain, "plain") ++ cases(BorderSet.ascii, "ascii") ++
+      List(rightEdge(BorderSet.plain, "plain"), rightEdge(BorderSet.ascii, "ascii"))
 
 }

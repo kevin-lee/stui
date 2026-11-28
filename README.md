@@ -14,7 +14,7 @@ import cats.{Eq, Hash, Show}
 import cats.derived.strict.*
 import cats.syntax.all.*
 import stui.app.{AppEnv, Cmd, StuiApp, View}
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier}
+import stui.core.event.{Event, KeyCode}
 import stui.core.text.{Line, Text}
 
 /** The smallest whole application (M3e, issue 37): a number that `+` and `-` change, the README example.
@@ -31,16 +31,20 @@ object Counter {
     case Quit
   }
 
-  /** `+`, `k`, or Up count up, `-`, `j`, or Down count down, `q` or Ctrl+C quit. */
+  /** `+`, `k`, or Up count up, `-`, `j`, or Down count down, `q` or Ctrl+C quit, each on a plain press ([[Keys]]). */
   val app: StuiApp[Int, Msg] = new StuiApp[Int, Msg] {
 
     override def init(env: AppEnv): (Int, Cmd[Msg]) = (0, Cmd.none)
 
     override def onEvent(event: Event, count: Int): Option[Msg] = event match {
-      case Event.Key(KeyEvent(KeyCode.Char('c'), modifiers, _)) if modifiers.contains(KeyModifier.Control) => Msg.Quit.some
-      case Event.Key(KeyEvent(KeyCode.Char('+') | KeyCode.Char('k') | KeyCode.Up, _, _)) => Msg.Increment.some
-      case Event.Key(KeyEvent(KeyCode.Char('-') | KeyCode.Char('j') | KeyCode.Down, _, _)) => Msg.Decrement.some
-      case Event.Key(KeyEvent(KeyCode.Char('q'), _, _)) => Msg.Quit.some
+      case Event.Key(key) if Keys.isControl(key, 'c') => Msg.Quit.some
+      case Event.Key(key) if Keys.isPlainPress(key) =>
+        key.code match {
+          case KeyCode.Char('+') | KeyCode.Char('k') | KeyCode.Up => Msg.Increment.some
+          case KeyCode.Char('-') | KeyCode.Char('j') | KeyCode.Down => Msg.Decrement.some
+          case KeyCode.Char('q') => Msg.Quit.some
+          case _ => none[Msg]
+        }
       case _ => none[Msg]
     }
 

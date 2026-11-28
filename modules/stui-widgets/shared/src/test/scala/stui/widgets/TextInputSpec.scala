@@ -7,9 +7,12 @@ import refined4s.types.numeric.NonNegInt
 import stui.core.buffer.Buffer
 import stui.core.frame.{Frame, RegionId}
 import stui.core.geometry.{Position, Rect}
+import stui.core.style.Style
 import stui.testkit.Assertions
+import stui.testkit.gen.NastyGens
 import stui.testkit.laws.WidgetLaws
 import stui.widgets.TextInput.*
+import stui.unicode.{Graphemes, WidthPolicy}
 import stui.widgets.gen.WidgetGens
 
 import java.util.concurrent.atomic.AtomicReference
@@ -170,6 +173,112 @@ object TextInputSpec extends Properties {
             Result.all(List(Assertions.eqv(returned.get(), state), Assertions.eqv(frame.cursor, none[Position])))
           },
         ),
+        example(
+          "a caret inside a partly typed cluster draws at the end column of that cluster",
+          /* a regional indicator typed before a flag pairs with its first half, caret 2 is inside that two-column cluster */
+          cursorAt(cps(0x1f1fa, 0x1f1f0, 0x1f1f7), 2, 2),
+        ),
+        example(
+          "the returned caret is normalised off the middle of a surrogate pair",
+          drawn(TextInput.default, 10, TextInputState(cps(0x1f600), nn(1), nn(0))) match {
+            case (frame, corrected) =>
+              Result.all(
+                List(Assertions.eqv(corrected.caret, nn(2)), Assertions.eqv(frame.cursor, Position(nn(2), nn(0)).some))
+              )
+          },
+        ),
+        example(
+          "shrunk text with a stale scroll scrolls back so it is shown",
+          drawn(TextInput.default, 5, TextInputState("ab", nn(2), nn(6))) match {
+            case (frame, corrected) =>
+              Result.all(List(Assertions.grid(frame.buffer, Vector("ab   ")), Assertions.eqv(corrected.scroll, nn(0))))
+          },
+        ),
+        example(
+          "the placeholder is drawn in its style",
+          Result
+            .assert(
+              drawn(TextInput.default.withPlaceholder("hi").withPlaceholderStyle(Style.empty.bold), 4, TextInputState.empty)._1.buffer =!=
+                drawn(TextInput.default.withPlaceholder("hi"), 4, TextInputState.empty)._1.buffer
+            )
+            .log("the placeholder style had no effect"),
+        ),
+        example(
+          "a text of only zero-width clusters shows the placeholder",
+          drawn(TextInput.default.withPlaceholder("hint"), 6, TextInputState.of(cps(0x0301))) match {
+            case (frame, _) => Assertions.grid(frame.buffer, Vector("hint  "))
+          },
+        ),
+        example(
+          "the region covers the whole area, border included", {
+            val area  = Rect(nn(0), nn(0), nn(6), nn(3))
+            val frame =
+              Frame.draw(Buffer.empty(area))(canvas =>
+                TextInput.default.withBlock(Block.bordered).withRegion(RegionId("name")).render(area, canvas, TextInputState.of("ab")): Unit
+              )
+            Result.all(
+              List(
+                Assertions.eqv(frame.regions.at(Position(nn(0), nn(0))), RegionId("name").some),
+                Assertions.eqv(frame.regions.at(Position(nn(5), nn(2))), RegionId("name").some),
+              )
+            )
+          },
+        ),
+        property(
+          "at narrow widths with hostile text and huge offsets the state is a fixed point and the caret is in the field",
+          for {
+            state <- hostileState.forAll
+            width <- Gen.int(Range.linear(1, 8)).forAll
+          } yield {
+            val (frame, once) = drawn(TextInput.default, width, state)
+            val (_, twice)    = drawn(TextInput.default, width, once)
+            Result.all(
+              List(
+                Assertions.eqv(twice, once),
+                Result
+                  .assert(frame.cursor.exists(p => p.y.value === 0 && p.x.value < width))
+                  .log(s"cursor ${frame.cursor.show} outside a field of width ${width.toString}"),
+              )
+            )
+          },
+        ).withTests(500),
+        property(
+          "the cursor sits at the display width of the clusters that start before the caret, minus the scroll",
+          for {
+            state <- hostileState.forAll
+            width <- Gen.int(Range.linear(1, 20)).forAll
+          } yield drawn(TextInput.default, width, state) match {
+            case (frame, corrected) =>
+              val text   = corrected.text
+              val bounds = Graphemes.boundaries(text)
+              val column = (0 until bounds.length - 1).collect {
+                case i if bounds(i) < corrected.caret.value => math.min(2, WidthPolicy.default.clusterWidth(text, bounds(i), bounds(i + 1)))
+              }.sum
+              Assertions.eqv(frame.cursor.map(_.x.value), (column - corrected.scroll.value).some)
+          },
+        ).withTests(500),
       )
+
+  /** Offsets in the small range, near `Int.MaxValue`, and anywhere. */
+  private val offset: Gen[NonNegInt] =
+    Gen
+      .frequency1(
+        5 -> Gen.int(Range.linear(0, 40)),
+        1 -> Gen.int(Range.linear(Int.MaxValue - 5, Int.MaxValue)),
+        1 -> Gen.int(Range.linear(0, Int.MaxValue)),
+      )
+      .map(n => NonNegInt.from(n).getOrElse(nn(0)))
+
+  /** States the widget must survive though `insert` would never build them: unsanitised nasty text, lone surrogates, huge offsets. */
+  private val hostileState: Gen[TextInputState] =
+    for {
+      text   <- Gen.frequency1(
+                  3 -> NastyGens.text(Range.linear(0, 12)),
+                  1 -> NastyGens.nastyString(Range.linear(0, 12)),
+                  1 -> NastyGens.surrogateInjected(Range.linear(0, 12)),
+                )
+      caret  <- offset
+      scroll <- offset
+    } yield TextInputState(text, caret, scroll)
 
 }

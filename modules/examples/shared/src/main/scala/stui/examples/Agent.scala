@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import refined4s.types.numeric.PosInt
 import stui.app.{AppEnv, Cmd, StuiApp, Sub, View}
 import stui.core.buffer.Canvas
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier}
+import stui.core.event.{Event, KeyCode, KeyEvent}
 import stui.core.geometry.Rect
 import stui.core.layout.{Axis, Constraint, Direction}
 import stui.core.style.Style
@@ -21,9 +21,11 @@ import scala.concurrent.duration.*
 
 /** The inline agent-harness demo (M3e, issue 37), the use case design doc section 5 names as a target: a prompt at the bottom, the
   * live turn streaming into a [[LogView]] while a run is active (one line per 150 ms tick of a `Sub.every`, which exists only while a
-  * run does), and each finished turn printed above the UI with `Cmd.Print`, so it lands in the terminal's scrollback under inline
-  * mode. The "agent" is a script, so the demo is deterministic. Enter sends a non-blank prompt when no run is active, Ctrl+D on an
-  * empty prompt quits, Ctrl+C quits, a paste goes into the prompt, and the other keys edit it.
+  * run does, every script line shown live), and each finished turn printed above the UI with `Cmd.Print` on the tick after its last
+  * line, so it lands in the terminal's scrollback under inline mode. On the alternate screen a print is buffered until exit, so the
+  * finished turn stays in the live pane instead. The "agent" is a script, so the demo is deterministic. Enter sends a non-blank
+  * prompt when no run is active, Ctrl+D on an empty prompt quits, Ctrl+C quits, a paste goes into the prompt, the other keys edit it,
+  * and a release is ignored ([[Keys]]).
   *
   * @author Kevin Lee
   * @since 2026-11-28
@@ -71,8 +73,6 @@ object Agent {
       s"done: ${prompt.length.toString} characters received",
     )
 
-  private def hasControl(key: KeyEvent, c: Char): Boolean = key.code === KeyCode.Char(c) && key.modifiers.contains(KeyModifier.Control)
-
   private def submit(state: State): State = {
     val text = state.prompt.value.trim
     if (text.isEmpty || state.run.isDefined) state
@@ -85,19 +85,22 @@ object Agent {
       )
   }
 
+  /** One tick: the next script line into the live pane, or, once every line is shown, the turn printed above the UI. Inline, the live
+    * pane is cleared because the printed turn now sits in the scrollback; on the alternate screen a print is buffered until exit, so
+    * the finished turn stays in the live pane until the next run.
+    */
   private def tick(state: State): (State, Cmd[Msg]) =
     state.run match {
       case Some(run) =>
-        val live    = run.lines.lift(run.emitted).fold(state.live)(line => state.live.append(Line.raw(line)))
-        val emitted = run.emitted + 1
-        if (emitted >= run.lines.length) {
-          val turns = state.turns + 1
-          (
-            state.copy(live = LogRing.empty(LiveBound), run = none[Run], turns = turns),
-            Cmd.print(Text.of((Line.styled(s"turn ${turns.toString}", Style.empty.bold) +: run.lines.map(Line.raw))*)),
-          )
-        } else {
-          (state.copy(live = live, run = run.copy(emitted = emitted).some), Cmd.none)
+        run.lines.lift(run.emitted) match {
+          case Some(line) =>
+            (state.copy(live = state.live.append(Line.raw(line)), run = run.copy(emitted = run.emitted + 1).some), Cmd.none)
+          case None =>
+            val turns = state.turns + 1
+            (
+              state.copy(live = if (state.env.isInline) LogRing.empty(LiveBound) else state.live, run = none[Run], turns = turns),
+              Cmd.print(Text.of((Line.styled(s"turn ${turns.toString}", Style.empty.bold) +: run.lines.map(Line.raw))*)),
+            )
         }
       case None => (state, Cmd.none)
     }
@@ -133,16 +136,16 @@ object Agent {
       )
 
     override def onEvent(event: Event, state: State): Option[Msg] = event match {
-      case Event.Key(key) if hasControl(key, 'c') => Msg.Quit("interrupted").some
-      case Event.Key(key) if hasControl(key, 'd') && state.prompt.value.isEmpty => Msg.Quit("end of input").some
-      case Event.Key(key) => Msg.Key(key).some
+      case Event.Key(key) if Keys.isControl(key, 'c') => Msg.Quit("interrupted").some
+      case Event.Key(key) if Keys.isControl(key, 'd') && state.prompt.value.isEmpty => Msg.Quit("end of input").some
+      case Event.Key(key) if Keys.isPress(key) => Msg.Key(key).some
       case Event.Paste(text) => Msg.Paste(text).some
       case _ => none[Msg]
     }
 
     override def update(state: State, msg: Msg): (State, Cmd[Msg]) = msg match {
       case Msg.Quit(reason) => (state.copy(exit = reason.some), Cmd.exit)
-      case Msg.Key(KeyEvent(KeyCode.Enter, _, _)) => (submit(state), Cmd.none)
+      case Msg.Key(key) if key.code === KeyCode.Enter && Keys.isPlainPress(key) => (submit(state), Cmd.none)
       case Msg.Key(key) => (state.prompt.onKey(key).fold(state)(prompt => state.copy(prompt = prompt)), Cmd.none)
       case Msg.Paste(text) => (state.copy(prompt = state.prompt.insert(text)), Cmd.none)
       case Msg.Tick(_) => tick(state)

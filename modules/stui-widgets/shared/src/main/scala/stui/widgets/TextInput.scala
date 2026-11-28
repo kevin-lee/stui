@@ -22,8 +22,9 @@ import stui.unicode.Graphemes
   *
   * The text scrolls horizontally with [[Scrolling.reveal]] over `Scrolling.clampOffset` (content width plus one cell for a caret at
   * the end), the shared scrolling rules of design doc 6.6. Each cluster is written alone, so no two clusters can join on the canvas,
-  * and a cluster cut by either edge of the field is not drawn (its cells stay blank, the `ScrollView` rule). An empty text shows
-  * `placeholder` in `placeholderStyle`. The field is the first row of the inner area. The widget owns its area (style patch, block),
+  * and a cluster cut by either edge of the field is not drawn (its cells stay blank, the `ScrollView` rule). A caret inside a cluster
+  * (after a partly typed cluster, decision C1) draws at the end column of that cluster. A text of display width 0 (empty, or only
+  * zero-width clusters) shows `placeholder` in `placeholderStyle`. The field is the first row of the inner area. The widget owns its area (style patch, block),
   * so it does not implement `Measurable` (design doc 6.4, R3).
   *
   * @author Kevin Lee
@@ -40,7 +41,7 @@ final case class TextInput(
 
   /* the method lives in the class body because it implements the StatefulWidget trait member */
   /** Patches `style` over the target, renders the block, draws the visible clusters of the first inner row, records the caret when
-    * focused and the region when configured, and returns the state with the caret snapped and the scroll corrected. An empty target or
+    * focused and the region when configured, and returns the state with the caret normalised and the scroll corrected. An empty target or
     * inner area corrects nothing and returns the state unchanged.
     */
   override def render(area: Rect, canvas: Canvas, state: TextInputState): TextInputState = {
@@ -60,7 +61,7 @@ final case class TextInput(
   }
 
   private def renderField(field: Rect, canvas: Canvas, state: TextInputState): TextInputState = {
-    val s          = state.snapped
+    val s          = state.normalized
     val text       = s.text
     val boundaries = Graphemes.boundaries(text)
     val clusters   = boundaries.length - 1
@@ -68,7 +69,9 @@ final case class TextInput(
     val columns    = widths.scanLeft(0)(_ + _)
     val textWidth  = columns(clusters)
     val caretIndex = boundaries.indexWhere(_ === s.caret.value)
-    val caretCol   = if (caretIndex < 0) textWidth else columns(caretIndex)
+    /* a caret inside a cluster (decision C1) draws at the end column of that cluster */
+    val caretCol   =
+      if (caretIndex >= 0) columns(caretIndex) else columns(math.max(0, boundaries.indexWhere(_ > s.caret.value)))
     val extent     = if (caretIndex < 0 || caretIndex >= clusters) 1 else math.max(1, widths(caretIndex))
     val viewport   = field.width
     val scroll     = Scrolling.reveal(
@@ -79,7 +82,7 @@ final case class TextInput(
     )
     val left       = scroll.value
     val right      = left.toLong + viewport.value.toLong
-    if (text.isEmpty && placeholder.nonEmpty) {
+    if (textWidth === 0 && placeholder.nonEmpty) {
       canvas.putStringMax(Position(field.x, field.y), placeholder, placeholderStyle, viewport)
     } else {
       (0 until clusters).foreach { i =>

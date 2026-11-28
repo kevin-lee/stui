@@ -126,16 +126,19 @@ jobs:
             ex="${spec%%:*}"
             press="${spec#*:}"
             for mode in "" inline; do
-              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" -- java -cp "$CP" stui.examples.Main $ex $mode
+              expect="${mode:-alternate}"
+              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main $ex $mode
               for exit in q ctrl-c sigterm; do
-                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" -- java -cp "$CP" stui.examples.Main $ex $mode
+                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main $ex $mode
               done
             done
           done
           for mode in "" inline; do
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press h -- java -cp "$CP" stui.examples.Main agent $mode
+            expect="${mode:-alternate}"
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines (the header already says `turn 1`, so the last line's one word `received` is checked: the writer skips unchanged blanks, so a phrase need not arrive contiguous)
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 2 --expect received --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
             for exit in ctrl-c sigterm; do
-              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h -- java -cp "$CP" stui.examples.Main agent $mode
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
             done
           done
 
@@ -155,16 +158,19 @@ jobs:
             ex="${spec%%:*}"
             press="${spec#*:}"
             for mode in "" inline; do
-              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" -- modules/examples/native/target/scala-3.3.8/examples $ex $mode
+              expect="${mode:-alternate}"
+              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples $ex $mode
               for exit in q ctrl-c sigterm; do
-                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" -- modules/examples/native/target/scala-3.3.8/examples $ex $mode
+                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples $ex $mode
               done
             done
           done
           for mode in "" inline; do
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press h -- modules/examples/native/target/scala-3.3.8/examples agent $mode
+            expect="${mode:-alternate}"
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines (the header already says `turn 1`, so the last line's one word `received` is checked: the writer skips unchanged blanks, so a phrase need not arrive contiguous)
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 2 --expect received --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
             for exit in ctrl-c sigterm; do
-              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h -- modules/examples/native/target/scala-3.3.8/examples agent $mode
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
             done
           done
 
@@ -184,15 +190,18 @@ jobs:
             ex="${spec%%:*}"
             press="${spec#*:}"
             for mode in "" inline; do
-              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $ex $mode
+              expect="${mode:-alternate}"
+              python3 scripts/pty-smoke/smoke.py --marker "stui $ex" --press "$press" --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $ex $mode
               for exit in q ctrl-c sigterm; do
-                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $ex $mode
+                python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui $ex" --press "$press" --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $ex $mode
               done
             done
           done
           for mode in "" inline; do
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press h -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
+            expect="${mode:-alternate}"
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines (the header already says `turn 1`, so the last line's one word `received` is checked: the writer skips unchanged blanks, so a phrase need not arrive contiguous)
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 2 --expect received --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
             for exit in ctrl-c sigterm; do
-              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
             done
           done
