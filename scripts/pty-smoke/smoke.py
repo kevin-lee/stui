@@ -17,7 +17,8 @@ SSH_CONNECTION so the demo's probe waits its ssh deadline (1 s) and a slow CI ru
 Usage:
     python3 scripts/pty-smoke/smoke.py [--probe none|legacy|kitty] [--exit q|ctrl-c|crash|sigterm] [--cols 80] [--rows 30]
                                        [--timeout 60] [--marker "stui M2c demo"] [--press 2] [--wait 0.5]
-                                       [--expect TEXT] [--expect-mode alternate|inline] -- <command...>
+                                       [--expect TEXT] [--settle 0] [--expect-mode alternate|inline]
+                                       [--expect-at-exit TEXT] [--expect-at-exit-count N] -- <command...>
 
 Exits 0 when every check passes, 1 otherwise with a [FAIL] line per failed check.
 """
@@ -75,7 +76,15 @@ def main():
     parser.add_argument("--marker", default="stui M2c demo", help="text that must appear in the stripped output")
     parser.add_argument("--press", default="2", help="the key sent after the marker")
     parser.add_argument("--wait", type=float, default=0.5, help="seconds to read output after the key")
-    parser.add_argument("--expect", default=None, help="text that must appear in the stripped output after the key")
+    parser.add_argument("--expect", default=None,
+                        help="text that must appear in the stripped output after the key, polled for up to --wait seconds")
+    parser.add_argument("--settle", type=float, default=0.0,
+                        help="seconds to keep reading after --expect is met, before the exit path")
+    parser.add_argument("--expect-at-exit", default=None,
+                        help="text that must appear in the whole stripped output once the command has exited (after the"
+                             " alternate screen's buffered prints are flushed)")
+    parser.add_argument("--expect-at-exit-count", type=int, default=1,
+                        help="how many times --expect-at-exit must appear at least")
     parser.add_argument("--expect-mode", choices=["alternate", "inline"], default=None,
                         help="the screen mode the command must enter (the alternate screen or none)")
     parser.add_argument("command", nargs="+", help="the demo command, after --")
@@ -137,10 +146,17 @@ def main():
         except OSError:
             pass
 
+    at_key = len(buf)
     send(args.press.encode("utf-8"))
-    pump(args.wait)
     if args.expect is not None:
-        report(f"{args.expect!r} appeared after the key", args.expect in stripped(buf), "not in the output")
+        # poll the output written after the key, so a slow runner gets the whole --wait and a fast one does not wait at all
+        deadline = time.time() + args.wait
+        while time.time() < deadline and args.expect not in stripped(buf[at_key:]):
+            pump(0.1)
+        report(f"{args.expect!r} appeared after the key", args.expect in stripped(buf[at_key:]), "not in the output after the key")
+        pump(args.settle)
+    else:
+        pump(args.wait)
     if args.expect_mode is not None:
         entered = ALTERNATE_ENTER in buf
         report(f"the {args.expect_mode} screen mode was used", entered == (args.expect_mode == "alternate"),
@@ -169,6 +185,10 @@ def main():
     pump(0.3)
     expected = EXPECTED_STATUS[args.exit]
     report(f"{args.exit} exited with status {expected}", exit_code == expected, f"exit code {exit_code}")
+    if args.expect_at_exit is not None:
+        found = stripped(buf).count(args.expect_at_exit)
+        report(f"{args.expect_at_exit!r} appeared at least {args.expect_at_exit_count} time(s) by the exit",
+               found >= args.expect_at_exit_count, f"found {found}")
 
     # 5. the kitty keyboard balance: one push after the entry and one pop before the exit's reset, or none at all
     pushes = len(PUSH.findall(buf))

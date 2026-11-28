@@ -116,7 +116,7 @@ object TodoSimulationSpec extends Properties {
       last(run())(s => Assertions.eqv(Buffer.renderRows(s.frame.buffer).headOption.map(_.trim), "stui todo - 3 items, 1 done".some)),
     ),
     example(
-      "j, k, End, and Home move the selection, End clamped to the last item by the render",
+      "j, k, End, and Home move the selection, End clamped to the last item by update",
       Result.all(
         List(
           last(run(char('j')))(s => Assertions.eqv(s.model.list.selected, NonNegInt(1).some)),
@@ -213,6 +213,32 @@ object TodoSimulationSpec extends Properties {
             Result.assert(s.model.input.scroll.value > 0).log(s"scroll ${s.model.input.scroll.value.toString}"),
             Result.assert(s.frame.cursor.exists(p => p.x.value <= 38)).log(s"cursor ${s.frame.cursor.show}"),
           )
+        )
+      ),
+    ),
+    example(
+      "Ctrl+Shift+C (the kitty protocol's upper-case C with Shift and Control) quits",
+      last(run(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift, KeyModifier.Control)))))(s =>
+        Assertions.eqv(s.model.exit, "interrupted".some)
+      ),
+    ),
+    example(
+      "Ctrl+Enter does not save a title",
+      last(run(char('a'), char('x'), Event.key(KeyEvent.pressWith(KeyCode.Enter, KeyModifiers(KeyModifier.Control)))))(s =>
+        Result.all(List(Assertions.eqv(s.model.items.length, 3), Assertions.eqv(s.model.mode, Todo.Mode.Adding)))
+      ),
+    ),
+    example(
+      "End, d, and Up select the same item in one batch as in three",
+      Result.all(
+        List(
+          last(
+            Simulator
+              .run(Todo.app, env, Vector(Simulator.Step.events(key(KeyCode.End), char('d'), key(KeyCode.Up))), ManualScheduler.of(0.millis))
+          )(s => Assertions.eqv((s.model.items.length, s.model.list.selected), (2, NonNegInt(0).some))),
+          last(run(key(KeyCode.End), char('d'), key(KeyCode.Up)))(s =>
+            Assertions.eqv((s.model.items.length, s.model.list.selected), (2, NonNegInt(0).some))
+          ),
         )
       ),
     ),

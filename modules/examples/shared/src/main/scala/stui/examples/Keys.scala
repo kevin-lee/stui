@@ -21,8 +21,11 @@ object Keys {
   /** A press or a repeat with none of Control, Alt, Super, Hyper, or Meta. */
   def isPlainPress(key: KeyEvent): Boolean = isPress(key) && !commandModifiers.exists(key.modifiers.contains)
 
-  /** A press or a repeat of `c` with Control. */
+  /** A press or a repeat of the letter `c` with Control, in either case: under the kitty keyboard protocol a letter with Shift or Caps
+    * Lock arrives in upper case with Shift added, so Ctrl+Shift+C is `Char('C')` with Shift and Control (review cycle 2).
+    */
   def isControl(key: KeyEvent, c: Char): Boolean =
-    isPress(key) && key.code === KeyCode.Char(c) && key.modifiers.contains(KeyModifier.Control)
+    isPress(key) && key.modifiers.contains(KeyModifier.Control) &&
+      (key.code === KeyCode.Char(c.toLower) || key.code === KeyCode.Char(c.toUpper))
 
 }

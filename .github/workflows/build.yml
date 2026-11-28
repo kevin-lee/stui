@@ -114,10 +114,11 @@ jobs:
           sbt examplesJVM/writeRuntimeClasspath
           CP=$(cat modules/examples/jvm/target/runtime-classpath.txt)
           for mode in "" inline; do
-            python3 scripts/pty-smoke/smoke.py -- java -cp "$CP" stui.examples.Main $mode
-            python3 scripts/pty-smoke/smoke.py --probe legacy -- java -cp "$CP" stui.examples.Main $mode
+            expect="${mode:-alternate}"
+            python3 scripts/pty-smoke/smoke.py --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main $mode
+            python3 scripts/pty-smoke/smoke.py --probe legacy --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main $mode
             for exit in q ctrl-c crash sigterm; do
-              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" -- java -cp "$CP" stui.examples.Main $mode
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main $mode
             done
           done
           # the M3e examples (issue 37): counter, todo, and files quit with q, the agent's prompt takes q as text, so it quits with
@@ -135,8 +136,8 @@ jobs:
           done
           for mode in "" inline; do
             expect="${mode:-alternate}"
-            # a whole run: the prompt `hi` and Enter, then the five streamed lines (the header already says `turn 1`, so the last line's one word `received` is checked: the writer skips unchanged blanks, so a phrase need not arrive contiguous)
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 2 --expect received --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear once live and once more in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 1 --expect-at-exit received --expect-at-exit-count 2 --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
             for exit in ctrl-c sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- java -cp "$CP" stui.examples.Main agent $mode
             done
@@ -146,10 +147,11 @@ jobs:
         if: matrix.platform == 'native'
         run: |
           for mode in "" inline; do
-            python3 scripts/pty-smoke/smoke.py -- modules/examples/native/target/scala-3.3.8/examples $mode
-            python3 scripts/pty-smoke/smoke.py --probe legacy -- modules/examples/native/target/scala-3.3.8/examples $mode
+            expect="${mode:-alternate}"
+            python3 scripts/pty-smoke/smoke.py --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples $mode
+            python3 scripts/pty-smoke/smoke.py --probe legacy --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples $mode
             for exit in q ctrl-c crash sigterm; do
-              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" -- modules/examples/native/target/scala-3.3.8/examples $mode
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples $mode
             done
           done
           # the M3e examples (issue 37): counter, todo, and files quit with q, the agent's prompt takes q as text, so it quits with
@@ -167,8 +169,8 @@ jobs:
           done
           for mode in "" inline; do
             expect="${mode:-alternate}"
-            # a whole run: the prompt `hi` and Enter, then the five streamed lines (the header already says `turn 1`, so the last line's one word `received` is checked: the writer skips unchanged blanks, so a phrase need not arrive contiguous)
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 2 --expect received --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear once live and once more in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 1 --expect-at-exit received --expect-at-exit-count 2 --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
             for exit in ctrl-c sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- modules/examples/native/target/scala-3.3.8/examples agent $mode
             done
@@ -178,10 +180,11 @@ jobs:
         if: matrix.platform == 'js'
         run: |
           for mode in "" inline; do
-            python3 scripts/pty-smoke/smoke.py -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
-            python3 scripts/pty-smoke/smoke.py --probe legacy -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
+            expect="${mode:-alternate}"
+            python3 scripts/pty-smoke/smoke.py --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
+            python3 scripts/pty-smoke/smoke.py --probe legacy --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
             for exit in q ctrl-c crash sigterm; do
-              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
+              python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js $mode
             done
           done
           # the M3e examples (issue 37): counter, todo, and files quit with q, the agent's prompt takes q as text, so it quits with
@@ -199,8 +202,8 @@ jobs:
           done
           for mode in "" inline; do
             expect="${mode:-alternate}"
-            # a whole run: the prompt `hi` and Enter, then the five streamed lines (the header already says `turn 1`, so the last line's one word `received` is checked: the writer skips unchanged blanks, so a phrase need not arrive contiguous)
-            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 2 --expect received --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
+            # a whole run: the prompt `hi` and Enter, then the five streamed lines and the printed turn: `received` (one word, because the writer skips unchanged blanks) must appear once live and once more in the print, inline at once and on the alternate screen when the buffered print is flushed at exit
+            python3 scripts/pty-smoke/smoke.py --exit ctrl-c --marker "stui agent" --press $'hi\r' --wait 3 --expect received --settle 1 --expect-at-exit received --expect-at-exit-count 2 --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
             for exit in ctrl-c sigterm; do
               python3 scripts/pty-smoke/smoke.py --probe kitty --exit "$exit" --marker "stui agent" --press h --expect-mode "$expect" -- node modules/examples/js/target/scala-3.3.8/examples-fastopt/main.js agent $mode
             done

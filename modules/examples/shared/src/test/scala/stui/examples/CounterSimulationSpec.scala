@@ -78,6 +78,17 @@ object CounterSimulationSpec extends Properties {
         )
       )(s => Assertions.eqv(s.model, 0)),
     ),
+    example(
+      "Ctrl+Shift+C quits and Alt+Plus does not count",
+      Result.all(
+        List(
+          last(run(Event.key(KeyEvent.pressWith(KeyCode.Char('C'), KeyModifiers(KeyModifier.Shift, KeyModifier.Control)))))(s =>
+            Result.assert(s.exit).log("exit")
+          ),
+          last(run(Event.key(KeyEvent.pressWith(KeyCode.Char('+'), KeyModifiers(KeyModifier.Alt)))))(s => Assertions.eqv(s.model, 0)),
+        )
+      ),
+    ),
   )
 
 }

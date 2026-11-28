@@ -126,9 +126,10 @@ object Todo {
     next.copy(mode = Mode.Browse, input = TextInputState.empty)
   }
 
+  /* Enter and Escape act only as plain presses, as the agent's Enter does, so Ctrl+Enter or Alt+Escape neither save nor cancel */
   private def edit(state: State, key: KeyEvent): State = key.code match {
-    case KeyCode.Enter => commit(state)
-    case KeyCode.Escape => state.copy(mode = Mode.Browse, input = TextInputState.empty)
+    case KeyCode.Enter if Keys.isPlainPress(key) => commit(state)
+    case KeyCode.Escape if Keys.isPlainPress(key) => state.copy(mode = Mode.Browse, input = TextInputState.empty)
     case _ => state.input.onKey(key).fold(state)(input => state.copy(input = input))
   }
 

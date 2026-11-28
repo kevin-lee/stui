@@ -58,12 +58,20 @@ object TextInputState {
     NonNegInts.clamp((if (inPair) clamped + 1 else clamped).toLong)
   }
 
-  /** `caret` clamped into `0..text.length`, then moved forward to the nearest cluster boundary at or after it. */
-  def snap(text: String, caret: Int): NonNegInt = {
-    val clamped    = math.max(0, math.min(caret, text.length))
-    val boundaries = Graphemes.boundaries(text)
-    NonNegInts.clamp(boundaries.find(_ >= clamped).getOrElse(text.length).toLong)
-  }
+  /** `text` with every low surrogate that no high surrogate precedes replaced by U+FFFD (same length). Typing never needs such a
+    * half, because a typed low half always lands right after its high half, and keeping one would let a later typed high half pair
+    * with it and reorder the text (review cycle 2, decision C2).
+    */
+  private def withoutLoneLows(text: String): String =
+    if (!text.exists(Character.isLowSurrogate)) text
+    else
+      text
+        .indices
+        .map { i =>
+          val c = text.charAt(i)
+          if (Character.isLowSurrogate(c) && !(i > 0 && Character.isHighSurrogate(text.charAt(i - 1)))) '\uFFFD' else c
+        }
+        .mkString
 
   /** The largest boundary below `caret`, 0 when there is none. */
   private def previousBoundary(text: String, caret: Int): Int = {
@@ -98,20 +106,26 @@ object TextInputState {
     def normalized: TextInputState = state.copy(caret = normalize(state.text, state.caret.value))
 
     /** Splices the [[sanitized]] `s` in at the caret and puts the caret right after it, even when the inserted text joined the cluster
-      * after it, so inserting a string unit by unit and inserting it whole give the same state. This is the one entry point for text:
-      * typed keys, pastes, and an application's own text all come through here, so a phase-2 Hangul composer can sit in front of it
-      * (design doc 13, M3e).
+      * after it, so inserting a sanitised string unit by unit and inserting it whole give the same state (a law). A low surrogate that
+      * no high surrogate precedes, in the text or in `s`, becomes U+FFFD (decision C2), and an empty sanitised `s` changes nothing. This
+      * is the one entry point for text: typed keys, pastes, and an application's own text all come through here, so a phase-2 Hangul
+      * composer can sit in front of it (design doc 13, M3e).
       */
     def insert(s: String): TextInputState = {
       val base  = state.normalized
       val clean = sanitized(s)
       val at    = base.caret.value
-      val text  = base.text.substring(0, at) + clean + base.text.substring(at)
-      TextInputState(text, NonNegInts.clamp(at.toLong + clean.length.toLong), base.scroll).normalized
+      if (clean.isEmpty) {
+        base
+      } else {
+        val existing = withoutLoneLows(base.text)
+        val text     = withoutLoneLows(existing.substring(0, at) + clean + existing.substring(at))
+        TextInputState(text, NonNegInts.clamp(at.toLong + clean.length.toLong), base.scroll).normalized
+      }
     }
 
-    /** Removes the text from the previous cluster boundary to the caret: the cluster before the caret, or the part of the caret's own
-      * cluster typed before it (nothing at the start).
+    /** Removes the cluster before the caret, or, from a caret inside a cluster (right after a unit was typed into it), the one code
+      * point before the caret (nothing at the start).
       */
     def deleteBackward: TextInputState = {
       val base = state.normalized
@@ -119,7 +133,10 @@ object TextInputState {
       if (at === 0) {
         base
       } else {
-        val from = previousBoundary(base.text, at)
+        val text       = base.text
+        val onBoundary = Graphemes.boundaries(text).contains(at)
+        val pair       = at >= 2 && Character.isLowSurrogate(text.charAt(at - 1)) && Character.isHighSurrogate(text.charAt(at - 2))
+        val from       = if (onBoundary) previousBoundary(text, at) else if (pair) at - 2 else at - 1
         TextInputState(base.text.substring(0, from) + base.text.substring(at), NonNegInts.clamp(from.toLong), base.scroll).normalized
       }
     }

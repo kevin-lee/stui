@@ -33,7 +33,7 @@ object TextInputStateSpec extends Properties {
   private def onBoundary(state: TextInputState): Result =
     Result
       .assert(Graphemes.boundaries(state.text).contains(state.caret.value) && state.caret.value <= state.text.length)
-      .log(s"caret ${state.caret.value.toString} not on a boundary of ${state.text.show}")
+      .log(s"caret ${state.caret.value.toString} not on a boundary of ${hex(state.text)}")
 
   /** The caret invariant of decision C1: in `0..text.length`, never between the two halves of a surrogate pair. */
   private def wellPlaced(state: TextInputState): Result = {
@@ -43,7 +43,7 @@ object TextInputStateSpec extends Properties {
         Character.isLowSurrogate(state.text.charAt(c))
     Result
       .assert(c <= state.text.length && !inPair)
-      .log(s"caret ${c.toString} out of range or inside a surrogate pair of ${state.text.show}")
+      .log(s"caret ${c.toString} out of range or inside a surrogate pair of ${hex(state.text)}")
   }
 
   private def cps(codePoints: Int*): String =
@@ -72,7 +72,13 @@ object TextInputStateSpec extends Properties {
 
   /** Nasty text mixed with joining pieces, sanitised as `insert` keeps it. */
   private val joinText: Gen[String] =
-    Gen.choice1(NastyGens.text(Range.linear(0, 6)), joining.list(Range.linear(0, 4)).map(_.mkString)).map(TextInputState.sanitized)
+    Gen
+      .choice1(
+        NastyGens.text(Range.linear(0, 6)),
+        joining.list(Range.linear(0, 4)).map(_.mkString),
+        NastyGens.surrogateInjected(Range.linear(0, 6)),
+      )
+      .map(TextInputState.sanitized)
 
   private val grinning: String = new String(Character.toChars(0x1f600))
 
@@ -81,7 +87,7 @@ object TextInputStateSpec extends Properties {
     Gen.frequency1(
       6 -> Gen.char(' ', '~'),
       2 -> Gen.element1('한', '글', '日', 'の', 'ア'),
-      2 -> Gen.element1(grinning.charAt(0), grinning.charAt(1)),
+      2 -> Gen.element1(grinning.charAt(0), grinning.charAt(1), cps(0x1f1f0).charAt(0), cps(0x1f1f0).charAt(1)),
       1 -> Gen.element1('❤', '️', '́', '‍'),
     )
 
@@ -100,8 +106,8 @@ object TextInputStateSpec extends Properties {
   private val operation: Gen[(String, TextInputState => TextInputState)] =
     Gen.frequency1(
       3 -> Gen
-        .choice1(NastyGens.text(Range.linear(0, 3)), joining)
-        .map(s => (s"insert ${s.show}", (state: TextInputState) => state.insert(s))),
+        .choice1(NastyGens.text(Range.linear(0, 3)), joining, NastyGens.surrogateInjected(Range.linear(0, 3)))
+        .map(s => (s"insert ${hex(s)}", (state: TextInputState) => state.insert(s))),
       1 -> Gen.element1(
         ("deleteBackward", (s: TextInputState) => s.deleteBackward),
         ("deleteForward", (s: TextInputState) => s.deleteForward),
@@ -148,8 +154,15 @@ object TextInputStateSpec extends Properties {
         caret <- Gen.int(Range.linear(0, text.length)).forAll
         s     <- joinText.forAll
       } yield {
-        val start = TextInputState(text, NonNegInt.from(caret).getOrElse(nn(0)), nn(0)).normalized
-        Assertions.eqv(typedString(start, s), start.insert(s))
+        val start      = TextInputState(text, NonNegInt.from(caret).getOrElse(nn(0)), nn(0)).normalized
+        val typedState = typedString(start, s)
+        val whole      = start.insert(s)
+        Result
+          .assert(typedState === whole)
+          .log(
+            s"text ${hex(start.text)} caret ${start.caret.value.toString} s ${hex(s)}: typed ${hex(typedState.text)} caret " +
+              s"${typedState.caret.value.toString}, whole ${hex(whole.text)} caret ${whole.caret.value.toString}"
+          )
       },
     ),
     property(
@@ -158,7 +171,7 @@ object TextInputStateSpec extends Properties {
         pieces <- Gen.choice1(NastyGens.text(Range.linear(0, 4)), NastyGens.controlRun).list(Range.linear(1, 8)).forAll
       } yield {
         val end = pieces.foldLeft(TextInputState.empty)((s, piece) => s.insert(piece))
-        Result.assert(!hasControl(end.text)).log(s"control kept in ${end.text.show}")
+        Result.assert(!hasControl(end.text)).log(s"control kept in ${hex(end.text)}")
       },
     ),
     property(
@@ -166,7 +179,7 @@ object TextInputStateSpec extends Properties {
       for {
         start <- WidgetGens.textInputState.forAll
       } yield {
-        val s = start.copy(caret = TextInputState.snap(start.text, start.caret.value))
+        val s = start.copy(caret = snapForward(start.text, start.caret.value))
         if (s.caret.value > 0) Assertions.eqv(s.moveLeft.moveRight, s) else Result.success
       },
     ),
@@ -342,12 +355,51 @@ object TextInputStateSpec extends Properties {
       Assertions.eqv(TextInputState.of("a\tb\u0007c\u009b"), TextInputState("a bc", nn(4), nn(0))),
     ),
     example(
-      "snap clamps past the end and moves out of a cluster",
+      "an emoji typed in front of a lone low surrogate stays whole, the lone half becomes U+FFFD",
       Result.all(
         List(
-          Assertions.eqv(TextInputState.snap("ab", 9), nn(2)),
-          Assertions.eqv(TextInputState.snap(grinning, 1), nn(2)),
-          Assertions.eqv(TextInputState.snap("ab", -3), nn(0)),
+          Assertions
+            .eqv(typedString(TextInputState("\uDE01", nn(0), nn(0)), cps(0x1f601)), TextInputState(cps(0x1f601) + "\uFFFD", nn(2), nn(0))),
+          Assertions.eqv(TextInputState("\uDE01", nn(0), nn(0)).insert(cps(0x1f601)), TextInputState(cps(0x1f601) + "\uFFFD", nn(2), nn(0))),
+        )
+      ),
+    ),
+    example(
+      "Backspace right after a typed ZWJ removes only the ZWJ", {
+        val start = TextInputState(cps(0x1f468, 0x1f600), nn(2), nn(0))
+        Assertions.eqv(typedString(start, cps(0x200d)).deleteBackward, start)
+      },
+    ),
+    example(
+      "deleteForward and moveRight from inside a cluster stop at its end",
+      Result.all(
+        List(
+          Assertions.eqv(
+            TextInputState(cps(0x1f1fa, 0x1f1f0, 0x1f1f7), nn(2), nn(0)).deleteForward,
+            TextInputState(cps(0x1f1fa, 0x1f1f7), nn(2), nn(0)),
+          ),
+          Assertions.eqv(TextInputState(cps(0x1f1fa, 0x1f1f0, 0x1f1f7), nn(2), nn(0)).moveRight.caret, nn(4)),
+        )
+      ),
+    ),
+    example(
+      "a deletion that leaves a surrogate pair split around the caret steps the caret past the pair",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState("\uD83Dx\uDE00", nn(2), nn(0)).deleteBackward.caret, nn(2)),
+          Assertions.eqv(TextInputState("\uD83Dx\uDE00", nn(1), nn(0)).deleteForward.caret, nn(2)),
+        )
+      ),
+    ),
+    example(
+      "the C1 range ends at U+009F and U+00A0 is kept",
+      Assertions.eqv(TextInputState.sanitized("a\u009fb\u00a0c"), "ab\u00a0c"),
+    ),
+    example(
+      "Super, Hyper, and Meta letters are not handled",
+      Result.all(
+        List(KeyModifier.Super, KeyModifier.Hyper, KeyModifier.Meta).map(m =>
+          Assertions.eqv(TextInputState.empty.onKey(KeyEvent.pressWith(KeyCode.Char('c'), KeyModifiers(m))), none)
         )
       ),
     ),
@@ -361,6 +413,15 @@ object TextInputStateSpec extends Properties {
       ),
     ),
   )
+
+  /** UTF-16 units in hex, so a failing log with a lone surrogate prints cleanly. */
+  private def hex(s: String): String = s.map(c => f"${c.toInt}%04X").mkString(" ")
+
+  /** The nearest cluster boundary at or after `caret`, clamped into the text. */
+  private def snapForward(text: String, caret: Int): NonNegInt = {
+    val clamped = math.max(0, math.min(caret, text.length))
+    NonNegInt.from(Graphemes.boundaries(text).find(_ >= clamped).getOrElse(text.length)).getOrElse(nn(0))
+  }
 
   /** A ZWJ family, one cluster of eight UTF-16 units. */
   private val family: String =
