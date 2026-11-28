@@ -33,7 +33,8 @@ object FilesSimulationSpec extends Properties {
   /** `/ghost` is an entry of `/` with no listing of its own, so opening it fails. */
   private val tree: Map[String, Vector[Entry]] = Map(
     "/"               -> Vector(dir("home"), file("a.txt", 12L), dir("bin"), dir("ghost"), Entry("link", EntryKind.Other, 0L)),
-    "/home"           -> Vector(file("notes.md", 5L), dir("kevin")),
+    "/home"           -> Vector(file("notes.md", 5L), dir("kevin"), dir("adam")),
+    "/home/adam"      -> Vector.empty[Entry],
     "/home/kevin"     -> Vector(dir("src")),
     "/home/kevin/src" -> Vector(file("main.scala", 1L)),
     "/bin"            -> Vector(file("sh", 100L)),
@@ -74,7 +75,7 @@ object FilesSimulationSpec extends Properties {
     ),
     example(
       "moving down previews the next directory's children, directories first",
-      last(run(key(KeyCode.Down), key(KeyCode.Down)))(s => Assertions.eqv(s.model.preview, Vector("kevin/", "notes.md"))),
+      last(run(key(KeyCode.Down), key(KeyCode.Down)))(s => Assertions.eqv(s.model.preview, Vector("adam/", "kevin/", "notes.md"))),
     ),
     example(
       "a file previews its size",
@@ -83,7 +84,7 @@ object FilesSimulationSpec extends Properties {
     example(
       "Enter opens a directory",
       last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter)))(s =>
-        Result.all(List(Assertions.eqv(s.model.cwd, "/home"), Assertions.eqv(names(s.model), Vector("kevin", "notes.md"))))
+        Result.all(List(Assertions.eqv(s.model.cwd, "/home"), Assertions.eqv(names(s.model), Vector("adam", "kevin", "notes.md"))))
       ),
     ),
     example(
@@ -242,6 +243,7 @@ object FilesSimulationSpec extends Properties {
           Simulator.Step.advance(Duration.Zero),
           Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Down)),
           Simulator.Step.events(key(KeyCode.Enter)),
+          Simulator.Step.events(key(KeyCode.Down)),
           Simulator.Step.events(key(KeyCode.Enter)),
           Simulator.Step.events(key(KeyCode.Enter)),
         )
@@ -281,6 +283,79 @@ object FilesSimulationSpec extends Properties {
       last(run(Event.key(KeyEvent.of(KeyCode.Char('c'), KeyModifiers(KeyModifier.Control), KeyEventKind.Release))))(s =>
         Assertions.eqv(s.model.exit, none[String])
       ),
+    ),
+    property(
+      "the final directory, selection, and preview do not depend on how keys fall into batches",
+      for {
+        keys  <- Gen
+                   .element1(
+                     key(KeyCode.Up),
+                     key(KeyCode.Down),
+                     key(KeyCode.Home),
+                     key(KeyCode.End),
+                     key(KeyCode.Enter),
+                     key(KeyCode.Backspace),
+                     key(KeyCode.Char('r')),
+                   )
+                   .list(Range.linear(0, 12))
+                   .forAll
+        sizes <- Gen.int(Range.linear(1, 4)).list(Range.linear(1, 12)).forAll
+      } yield {
+        /* the keys split into consecutive batches of the generated sizes, the rest as one last batch */
+        def batches(all: List[Event], sizes: List[Int]): List[Vector[Event]]                      = {
+          val starts = sizes.scanLeft(0)(_ + _).takeWhile(_ < all.length).toVector
+          starts.zip(starts.drop(1) :+ all.length).map { case (from, until) => all.slice(from, until).toVector }.toList
+        }
+        def ending(groups: List[Vector[Event]]): Option[(String, Option[String], Vector[String])] =
+          Simulator
+            .run(
+              app,
+              env,
+              Simulator.Step.advance(Duration.Zero) +: groups.toVector.map(group => Simulator.Step.events(group*)),
+              ManualScheduler.of(0.millis),
+            )
+            .lastOption
+            .map(s => (s.model.cwd, Files.selected(s.model).map(_.name), s.model.preview))
+        Assertions.eqv(ending(batches(keys, sizes)), ending(keys.map(Vector(_))))
+      },
+    ),
+    example(
+      "Backspace + Enter, Enter + Down, and Enter + End in one batch end as in separate batches", {
+        val start = Vector(Simulator.Step.advance(Duration.Zero), Simulator.Step.events(key(KeyCode.Down), key(KeyCode.Down)))
+        def ending(steps: Vector[Simulator.Step]): Option[(String, Option[String])] =
+          Simulator
+            .run(app, env, start ++ steps, ManualScheduler.of(0.millis))
+            .lastOption
+            .map(s => (s.model.cwd, Files.selected(s.model).map(_.name)))
+        def same(first: KeyCode, second: KeyCode): Result                           =
+          Assertions.eqv(
+            ending(Vector(Simulator.Step.events(key(first), key(second)))),
+            ending(Vector(Simulator.Step.events(key(first)), Simulator.Step.events(key(second)))),
+          )
+        Result.all(
+          List(
+            same(KeyCode.Enter, KeyCode.Down),
+            same(KeyCode.Enter, KeyCode.End),
+            last(run(key(KeyCode.Down), key(KeyCode.Down), key(KeyCode.Enter), key(KeyCode.Down), key(KeyCode.Enter)))(s =>
+              Assertions.eqv(s.model.cwd, "/home/kevin")
+            ),
+            Assertions.eqv(
+              ending(Vector(Simulator.Step.events(key(KeyCode.Enter)), Simulator.Step.events(key(KeyCode.Backspace), key(KeyCode.Enter)))),
+              ending(
+                Vector(
+                  Simulator.Step.events(key(KeyCode.Enter)),
+                  Simulator.Step.events(key(KeyCode.Backspace)),
+                  Simulator.Step.events(key(KeyCode.Enter)),
+                )
+              ),
+            ),
+          )
+        )
+      },
+    ),
+    example(
+      "a listing for a directory no longer asked for is dropped",
+      last(run())(s => Assertions.eqv(app.update(s.model, Files.Msg.Listed("/bin", Right(Vector(dir("x")))))._1, s.model)),
     ),
   )
 

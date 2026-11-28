@@ -432,17 +432,40 @@ object TextInputStateSpec extends Properties {
         List(
           Assertions.eqv(TextInputState.of(cps(0x1f468)).insert(cps(0x200d)).deleteBackward, TextInputState.of(cps(0x1f468))),
           Assertions.eqv(TextInputState.of("e").insert(cps(0x0301)).deleteBackward, TextInputState.of("e")),
-          Assertions.eqv(TextInputState.of(cps(0x2764)).insert(cps(0xfe0f)).deleteBackward, TextInputState.of(cps(0x2764))),
           Assertions.eqv(TextInputState.of(cps(0x0600)).insert("a").deleteBackward, TextInputState.of(cps(0x0600))),
         )
       ),
     ),
     example(
-      "Backspace removes a flag, a ZWJ family, a jamo syllable, and a precomposed syllable whole",
+      "Backspace removes a flag, a ZWJ family, a precomposed syllable, and emoji with their parts whole",
       Result.all(
-        List(cps(0x1f1f0, 0x1f1f7), family, cps(0x1100, 0x1161), cps(0xd55c)).map(text =>
-          Assertions.eqv(TextInputState.of(text).deleteBackward, TextInputState.empty)
-        )
+        List(
+          cps(0x1f1f0, 0x1f1f7),
+          family,
+          cps(0xd55c),
+          cps(0x2764, 0xfe0f),
+          cps(0x1f937, 0x200d, 0x2640, 0xfe0f),
+          cps(0x1f44d, 0x1f3fd),
+          cps(0x31, 0xfe0f, 0x20e3),
+          cps(0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f),
+        ).map(text => Assertions.eqv(TextInputState.of(text).deleteBackward, TextInputState.empty).log(hex(text)))
+      ),
+    ),
+    example(
+      "a ❤ typed with VS16 then Backspace removes the whole emoji",
+      Assertions.eqv(TextInputState.of(cps(0x2764)).insert(cps(0xfe0f)).deleteBackward, TextInputState.empty),
+    ),
+    example(
+      "Backspace after a typed conjunct consonant, final jamo, vowel jamo, or vowel sign removes only that",
+      Result.all(
+        List(
+          (typedString(TextInputState.empty, cps(0x0915, 0x094d, 0x0937)), cps(0x0915, 0x094d)),
+          (TextInputState.of(cps(0xd55c)).insert(cps(0x11a8)), cps(0xd55c)),
+          (TextInputState.of(cps(0x1100)).insert(cps(0x1161)), cps(0x1100)),
+          (TextInputState.of(cps(0x0915)).insert(cps(0x093f)), cps(0x0915)),
+        ).map {
+          case (typedState, kept) => Assertions.eqv(typedState.deleteBackward, TextInputState.of(kept)).log(hex(typedState.text))
+        }
       ),
     ),
     property(
