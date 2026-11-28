@@ -546,6 +546,24 @@ object TextInputStateSpec extends Properties {
       ),
     ),
     example(
+      "a skin tone after a letter or a space goes alone, after an emoji base it goes with the base",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState.of("a").insert(cps(0x1f3fd)).deleteBackward, TextInputState.of("a")),
+          Assertions.eqv(TextInputState.of(" ").insert(cps(0x1f3fd)).deleteBackward, TextInputState.of(" ")),
+          Assertions.eqv(TextInputState.of(cps(0x1f44d)).insert(cps(0x1f3fd)).deleteBackward, TextInputState.empty),
+        )
+      ),
+    ),
+    example(
+      "a Hangul jamo or syllable typed after a leading consonant goes alone",
+      Result.all(
+        List(cps(0x1100), cps(0xac00), cps(0xac01)).map { typed =>
+          Assertions.eqv(TextInputState.of(cps(0x1100)).insert(typed).deleteBackward, TextInputState.of(cps(0x1100))).log(hex(typed))
+        }
+      ),
+    ),
+    example(
       "moveLeft and moveRight from an out-of-range caret clamp first",
       Result.all(
         List(

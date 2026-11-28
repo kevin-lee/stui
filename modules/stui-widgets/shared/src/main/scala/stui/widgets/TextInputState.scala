@@ -85,10 +85,28 @@ object TextInputState {
     (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) || (cp >= 0x1f3fb && cp <= 0x1f3ff) || cp === 0x20e3 ||
       (cp >= 0xe0020 && cp <= 0xe007f)
 
-  /** A Hangul vowel or final jamo, which joins the syllable before it. */
-  private def isHangulVowelOrFinal(cp: Int): Boolean = {
+  /** The start of the code point that ends at `at` (above 0): two units back over a surrogate pair, one otherwise. Written out because
+    * the Scala Native 0.5.12 javalib's `offsetByCodePoints(at, -1)` stops on the low half of a pair that starts at index 0.
+    */
+  private def codePointStartBefore(text: String, at: Int): Int =
+    if (at >= 2 && Character.isLowSurrogate(text.charAt(at - 1)) && Character.isHighSurrogate(text.charAt(at - 2))) at - 2 else at - 1
+
+  /** A Hangul jamo or syllable (GCB L, V, T, LV, or LVT). One that is not the first code point of its cluster joined it by rule GB6,
+    * GB7, or GB8, and typing produces it as a unit of its own (decisions C5 and C9).
+    */
+  private def isHangul(cp: Int): Boolean = {
     val gcb = CodePointProperties.graphemeClusterBreak(cp)
-    gcb === CodePointProperties.Gcb.V || gcb === CodePointProperties.Gcb.T
+    gcb === CodePointProperties.Gcb.L || gcb === CodePointProperties.Gcb.V || gcb === CodePointProperties.Gcb.T ||
+    gcb === CodePointProperties.Gcb.LV || gcb === CodePointProperties.Gcb.LVT
+  }
+
+  /** The code point at `lastPoint` is an emoji modifier (a skin tone) after a code point that is not Extended_Pictographic, so it
+    * modifies nothing and was picked on its own, after a letter or a space for example (decision C9).
+    */
+  private def isLoneModifier(text: String, lastPoint: Int): Boolean = {
+    val cp = text.codePointAt(lastPoint)
+    cp >= 0x1f3fb && cp <= 0x1f3ff && lastPoint > 0 &&
+    !CodePointProperties.isExtendedPictographic(text.codePointAt(codePointStartBefore(text, lastPoint)))
   }
 
   /** The code point at `at` is an Indic consonant that a virama joined to the cluster from `start` (rule GB9c): an InCB Consonant with
@@ -102,7 +120,7 @@ object TextInputState {
       if (position <= start) {
         linked
       } else {
-        val before = text.offsetByCodePoints(position, -1)
+        val before = codePointStartBefore(text, position)
         val incb   = CodePointProperties.indicConjunctBreak(text.codePointAt(before))
         if (incb === CodePointProperties.InCB.Linker) linkedBefore(before, true)
         else if (incb === CodePointProperties.InCB.Extend) linkedBefore(before, linked)
@@ -113,15 +131,17 @@ object TextInputState {
   }
 
   /** Where Backspace on a boundary starts removing, in the cluster that starts at `start` and whose last code point starts at
-    * `lastPoint` (decisions C5 and C7). The last code point goes alone when typing produces it as a unit of its own: a combining mark
-    * or joiner that is not an emoji part, a Hangul vowel or final jamo, or an Indic consonant joined by a virama. Otherwise, after a
-    * run of prepended marks, everything after the run goes (at most the last code point, so a cluster of prepended marks loses one).
-    * Otherwise the whole cluster goes.
+    * `lastPoint` (decisions C5, C7, and C9). The last code point goes alone when typing produces it as a unit of its own: a combining
+    * mark or joiner that is not an emoji part, a skin tone after something that is not an emoji, a Hangul jamo or syllable after the
+    * first code point, or an Indic consonant joined by a virama. Otherwise, after a run of prepended marks, everything after the run
+    * goes (at most the last code point, so a cluster of prepended marks loses one). Otherwise the whole cluster goes.
     */
   private def backspaceFrom(text: String, start: Int, lastPoint: Int): Int = {
     val cp = text.codePointAt(lastPoint)
     if (lastPoint <= start) start
-    else if ((isExtension(cp) && !isEmojiPart(cp)) || isHangulVowelOrFinal(cp) || joinedByConjunct(text, start, lastPoint)) lastPoint
+    else if (
+      (isExtension(cp) && !isEmojiPart(cp)) || isLoneModifier(text, lastPoint) || isHangul(cp) || joinedByConjunct(text, start, lastPoint)
+    ) lastPoint
     else if (isPrepend(text.codePointAt(start))) math.min(prependRunEnd(text, start, lastPoint), lastPoint)
     else start
   }
@@ -192,13 +212,14 @@ object TextInputState {
       }
     }
 
-    /** Removes what was typed last before the caret (nothing at the start), decisions C3, C5, and C7. From a caret inside a cluster
+    /** Removes what was typed last before the caret (nothing at the start), decisions C3, C5, C7, and C9. From a caret inside a cluster
       * (right after a unit was typed into it) that is the one code point before the caret. On a boundary it is the last code point of
       * the cluster before the caret when typing produces that code point as a unit of its own: a combining mark or joiner, an Indic
-      * consonant joined by a virama, or a Hangul vowel or final jamo. So Backspace after typing a ZWJ, an accent, the second consonant
-      * of a conjunct, or a final jamo removes only that. After a prepended mark, it is everything that follows the mark, so the mark
-      * stays. Emoji parts go with their base, so any other cluster goes whole: a flag, an emoji with a variation selector, a skin tone,
-      * a keycap, or tags, a finished emoji ZWJ sequence, and a precomposed syllable.
+      * consonant joined by a virama, a Hangul jamo or syllable after the first code point, or a skin tone after something that is not
+      * an emoji. So Backspace after typing a ZWJ, an accent, the second consonant of a conjunct, a jamo, or a lone skin tone removes
+      * only that. After a prepended mark, it is everything that follows the mark, so the mark stays. Emoji parts go with their emoji
+      * base, so any other cluster goes whole: a flag, an emoji with a variation selector, a skin tone, a keycap, or tags, a finished
+      * emoji ZWJ sequence, and a precomposed syllable.
       */
     def deleteBackward: TextInputState = {
       val base = state.normalized
@@ -207,8 +228,7 @@ object TextInputState {
         base
       } else {
         val text       = base.text
-        val pair       = at >= 2 && Character.isLowSurrogate(text.charAt(at - 1)) && Character.isHighSurrogate(text.charAt(at - 2))
-        val lastPoint  = if (pair) at - 2 else at - 1
+        val lastPoint  = codePointStartBefore(text, at)
         val boundaries = Graphemes.boundaries(text)
         val from       =
           if (!boundaries.contains(at)) lastPoint
