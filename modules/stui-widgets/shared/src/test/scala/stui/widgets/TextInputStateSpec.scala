@@ -1,0 +1,251 @@
+package stui.widgets
+
+import cats.syntax.all.*
+import hedgehog.*
+import hedgehog.runner.*
+import refined4s.types.numeric.NonNegInt
+import stui.core.event.{KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifiers}
+import stui.testkit.Assertions
+import stui.testkit.gen.NastyGens
+import stui.unicode.Graphemes
+import stui.widgets.TextInputState.*
+import stui.widgets.gen.WidgetGens
+
+/** The [[TextInputState]] editing laws (M3e, issue 37): the caret always ends on a cluster boundary, no control reaches the text, the
+  * moves invert each other, the ASCII round trip, and the cluster-correct examples (surrogate halves, VS16, a joining mark).
+  *
+  * @author Kevin Lee
+  * @since 2026-11-28
+  */
+object TextInputStateSpec extends Properties {
+
+  private inline def nn(inline n: Int): NonNegInt = NonNegInt(n)
+
+  private def press(code: KeyCode): KeyEvent = KeyEvent.press(code)
+
+  private def ctrl(c: Char): KeyEvent = KeyEvent.pressWith(KeyCode.Char(c), KeyModifiers(KeyModifier.Control))
+
+  private def typed(state: TextInputState, chars: Char*): TextInputState =
+    chars.foldLeft(state)((s, c) => s.onKey(press(KeyCode.Char(c))).getOrElse(s))
+
+  private def onBoundary(state: TextInputState): Result =
+    Result
+      .assert(Graphemes.boundaries(state.text).contains(state.caret.value) && state.caret.value <= state.text.length)
+      .log(s"caret ${state.caret.value.toString} not on a boundary of ${state.text.show}")
+
+  private val grinning: String = new String(Character.toChars(0x1f600))
+
+  /** Characters a terminal delivers one `Char` at a time: ASCII, Hangul, kana, the halves of 😀, VS16, a combining acute. */
+  private val keyChar: Gen[Char] =
+    Gen.frequency1(
+      6 -> Gen.char(' ', '~'),
+      2 -> Gen.element1('한', '글', '日', 'の', 'ア'),
+      2 -> Gen.element1(grinning.charAt(0), grinning.charAt(1)),
+      1 -> Gen.element1('❤', '️', '́', '‍'),
+    )
+
+  /** Keys of every kind `onKey` sees: text, Control letters, the six editing keys, a release, Enter, Escape, Alt text. */
+  private val key: Gen[KeyEvent] =
+    Gen.frequency1(
+      8 -> keyChar.map(c => press(KeyCode.Char(c))),
+      2 -> Gen.element1('a', 'e', 'u', 'k', 'x').map(ctrl),
+      4 -> Gen.element1(KeyCode.Backspace, KeyCode.Delete, KeyCode.Left, KeyCode.Right, KeyCode.Home, KeyCode.End).map(press),
+      1 -> keyChar.map(c => KeyEvent.of(KeyCode.Char(c), KeyModifiers.empty, KeyEventKind.Release)),
+      1 -> Gen.element1(KeyCode.Enter, KeyCode.Escape, KeyCode.Up).map(press),
+      1 -> keyChar.map(c => KeyEvent.pressWith(KeyCode.Char(c), KeyModifiers(KeyModifier.Alt))),
+    )
+
+  /** Named pure operations, so a failure log shows the sequence. */
+  private val operation: Gen[(String, TextInputState => TextInputState)] =
+    Gen.frequency1(
+      3 -> NastyGens.text(Range.linear(0, 3)).map(s => (s"insert ${s.show}", (state: TextInputState) => state.insert(s))),
+      1 -> Gen.element1(
+        ("deleteBackward", (s: TextInputState) => s.deleteBackward),
+        ("deleteForward", (s: TextInputState) => s.deleteForward),
+        ("moveLeft", (s: TextInputState) => s.moveLeft),
+        ("moveRight", (s: TextInputState) => s.moveRight),
+        ("home", (s: TextInputState) => s.home),
+        ("end", (s: TextInputState) => s.end),
+        ("deleteToStart", (s: TextInputState) => s.deleteToStart),
+        ("deleteToEnd", (s: TextInputState) => s.deleteToEnd),
+      ),
+    )
+
+  private def hasControl(text: String): Boolean =
+    text.exists(c => c < ' ' || c.toInt === 0x7f || (c.toInt >= 0x80 && c.toInt <= 0x9f))
+
+  override def tests: List[Test] = List(
+    property(
+      "every operation leaves the caret on a cluster boundary",
+      for {
+        start <- WidgetGens.textInputState.forAll
+        ops   <- operation.list(Range.linear(1, 20)).forAll
+      } yield {
+        val end = ops.foldLeft(start)((s, op) => op._2(s))
+        onBoundary(end).log(ops.map(_._1).mkString(", "))
+      },
+    ),
+    property(
+      "every key sequence leaves the caret on a cluster boundary",
+      for {
+        start <- WidgetGens.textInputState.forAll
+        keys  <- key.list(Range.linear(1, 30)).forAll
+      } yield onBoundary(keys.foldLeft(start.snapped)((s, k) => s.onKey(k).getOrElse(s))),
+    ),
+    property(
+      "no C0, DEL, or C1 control reaches the text through insert",
+      for {
+        pieces <- Gen.choice1(NastyGens.text(Range.linear(0, 4)), NastyGens.controlRun).list(Range.linear(1, 8)).forAll
+      } yield {
+        val end = pieces.foldLeft(TextInputState.empty)((s, piece) => s.insert(piece))
+        Result.assert(!hasControl(end.text)).log(s"control kept in ${end.text.show}")
+      },
+    ),
+    property(
+      "moveLeft then moveRight returns to a caret above 0",
+      for {
+        start <- WidgetGens.textInputState.forAll
+      } yield {
+        val s = start.snapped
+        if (s.caret.value > 0) Assertions.eqv(s.moveLeft.moveRight, s) else Result.success
+      },
+    ),
+    property(
+      "ASCII inserted then deleted cluster by cluster restores the state",
+      for {
+        text   <- Gen.string(Gen.char(' ', '~'), Range.linear(0, 12)).forAll
+        caret  <- Gen.int(Range.linear(0, text.length)).forAll
+        insert <- Gen.string(Gen.char(' ', '~'), Range.linear(0, 6)).forAll
+      } yield {
+        val start = TextInputState(text, NonNegInt.from(caret).getOrElse(nn(0)), nn(0))
+        val back  = (1 to insert.length).foldLeft(start.insert(insert))((s, _) => s.deleteBackward)
+        Assertions.eqv(back, start)
+      },
+    ),
+    example(
+      "the two surrogate halves of an emoji make one cluster with the caret after it",
+      Assertions.eqv(typed(TextInputState.empty, grinning.charAt(0), grinning.charAt(1)), TextInputState(grinning, nn(2), nn(0))),
+    ),
+    example(
+      "VS16 typed after its base joins it, the caret after the cluster",
+      Assertions.eqv(typed(TextInputState.empty, '❤', '️'), TextInputState("❤️", nn(2), nn(0))),
+    ),
+    example(
+      "a base inserted before a lone mark joins it and the caret snaps past the cluster",
+      Assertions.eqv(TextInputState("́", nn(0), nn(0)).insert("e"), TextInputState("é", nn(2), nn(0))),
+    ),
+    example(
+      "Backspace after an emoji removes both halves",
+      Assertions.eqv(TextInputState.of(s"a$grinning").deleteBackward, TextInputState("a", nn(1), nn(0))),
+    ),
+    example(
+      "line breaks and tabs insert as spaces",
+      Assertions.eqv(TextInputState.empty.insert("a\r\nb\tc").text, "a b c"),
+    ),
+    example(
+      "a release is not handled",
+      Assertions.eqv(TextInputState.empty.onKey(KeyEvent.of(KeyCode.Char('a'), KeyModifiers.empty, KeyEventKind.Release)), none),
+    ),
+    example("Ctrl+X is not handled", Assertions.eqv(TextInputState.empty.onKey(ctrl('x')), none)),
+    example("Enter is not handled", Assertions.eqv(TextInputState.empty.onKey(press(KeyCode.Enter)), none)),
+    example(
+      "Backspace at the start is handled and changes nothing",
+      Assertions.eqv(TextInputState.of("ab").home.onKey(press(KeyCode.Backspace)), TextInputState("ab", nn(0), nn(0)).some),
+    ),
+    example(
+      "a Shift letter is inserted",
+      Assertions.eqv(
+        TextInputState.empty.onKey(KeyEvent.pressWith(KeyCode.Char('A'), KeyModifiers(KeyModifier.Shift))),
+        TextInputState("A", nn(1), nn(0)).some,
+      ),
+    ),
+    example(
+      "Ctrl+A, Ctrl+E, Ctrl+U, and Ctrl+K",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState.of("한글").onKey(ctrl('a')).map(_.caret), nn(0).some),
+          Assertions.eqv(TextInputState.of("한글").home.onKey(ctrl('e')).map(_.caret), nn(2).some),
+          Assertions.eqv(TextInputState.of("한글").moveLeft.onKey(ctrl('u')), TextInputState("글", nn(0), nn(0)).some),
+          Assertions.eqv(TextInputState.of("한글").moveLeft.onKey(ctrl('k')), TextInputState("한", nn(1), nn(0)).some),
+        )
+      ),
+    ),
+    example(
+      "the editing keys through onKey",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState.of("한글").onKey(press(KeyCode.Left)).map(_.caret), nn(1).some),
+          Assertions.eqv(TextInputState.of("한글").home.onKey(press(KeyCode.Right)).map(_.caret), nn(1).some),
+          Assertions.eqv(TextInputState.of("한글").onKey(press(KeyCode.Home)).map(_.caret), nn(0).some),
+          Assertions.eqv(TextInputState.of("한글").home.onKey(press(KeyCode.End)).map(_.caret), nn(2).some),
+          Assertions.eqv(TextInputState.of("한글").home.onKey(press(KeyCode.Delete)), TextInputState("글", nn(0), nn(0)).some),
+          Assertions.eqv(TextInputState.of("한글").onKey(press(KeyCode.Backspace)), TextInputState("한", nn(1), nn(0)).some),
+        )
+      ),
+    ),
+    example(
+      "Shift does not stop an editing key, Alt and Ctrl+Alt stop every key",
+      Result.all(
+        List(
+          Assertions.eqv(
+            TextInputState.of("ab").onKey(KeyEvent.pressWith(KeyCode.Left, KeyModifiers(KeyModifier.Shift))).map(_.caret),
+            nn(1).some,
+          ),
+          Assertions.eqv(TextInputState.of("ab").onKey(KeyEvent.pressWith(KeyCode.Char('x'), KeyModifiers(KeyModifier.Alt))), none),
+          Assertions.eqv(TextInputState.of("ab").onKey(KeyEvent.pressWith(KeyCode.Left, KeyModifiers(KeyModifier.Alt))), none),
+          Assertions.eqv(
+            TextInputState.of("ab").onKey(KeyEvent.pressWith(KeyCode.Char('a'), KeyModifiers(KeyModifier.Control, KeyModifier.Alt))),
+            none,
+          ),
+        )
+      ),
+    ),
+    example(
+      "a repeated key is handled like a press",
+      Assertions.eqv(
+        TextInputState.empty.onKey(KeyEvent.of(KeyCode.Char('a'), KeyModifiers.empty, KeyEventKind.Repeat)),
+        TextInputState("a", nn(1), nn(0)).some,
+      ),
+    ),
+    example(
+      "deleteForward removes the whole emoji after the caret",
+      Assertions.eqv(TextInputState.of(s"a$grinning").home.moveRight.deleteForward, TextInputState("a", nn(1), nn(0))),
+    ),
+    example(
+      "moveRight crosses a ZWJ family in one step",
+      Assertions.eqv(TextInputState(family, nn(0), nn(0)).moveRight.caret.value, family.length),
+    ),
+    example(
+      "insert in the middle puts the caret after the inserted text",
+      Assertions.eqv(TextInputState.of("ac").moveLeft.insert("b"), TextInputState("abc", nn(2), nn(0))),
+    ),
+    example(
+      "of sanitises the text and puts the caret at its end",
+      Assertions.eqv(TextInputState.of("a\tb\u0007c\u0085"), TextInputState("a bc", nn(4), nn(0))),
+    ),
+    example(
+      "snap clamps past the end and moves out of a cluster",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState.snap("ab", 9), nn(2)),
+          Assertions.eqv(TextInputState.snap(grinning, 1), nn(2)),
+          Assertions.eqv(TextInputState.snap("ab", -3), nn(0)),
+        )
+      ),
+    ),
+    example(
+      "deleteToEnd at the end and deleteToStart at the start change nothing",
+      Result.all(
+        List(
+          Assertions.eqv(TextInputState.of("ab").deleteToEnd, TextInputState.of("ab")),
+          Assertions.eqv(TextInputState.of("ab").home.deleteToStart, TextInputState.of("ab").home),
+        )
+      ),
+    ),
+  )
+
+  /** A ZWJ family, one cluster of eight UTF-16 units. */
+  private val family: String =
+    List(0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467).foldLeft(new java.lang.StringBuilder)((b, cp) => b.appendCodePoint(cp)).toString
+
+}

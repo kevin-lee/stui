@@ -1,0 +1,48 @@
+package stui.examples
+
+import cats.{Eq, Hash, Show}
+import cats.derived.strict.*
+import cats.syntax.all.*
+import stui.app.{AppEnv, Cmd, StuiApp, View}
+import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier}
+import stui.core.text.{Line, Text}
+
+/** The smallest whole application (M3e, issue 37): a number that `+` and `-` change, the README example.
+  *
+  * @author Kevin Lee
+  * @since 2026-11-28
+  */
+object Counter {
+
+  /** What the user can ask for. */
+  enum Msg derives Eq, Show, Hash {
+    case Increment
+    case Decrement
+    case Quit
+  }
+
+  /** `+`, `k`, or Up count up, `-`, `j`, or Down count down, `q` or Ctrl+C quit. */
+  val app: StuiApp[Int, Msg] = new StuiApp[Int, Msg] {
+
+    override def init(env: AppEnv): (Int, Cmd[Msg]) = (0, Cmd.none)
+
+    override def onEvent(event: Event, count: Int): Option[Msg] = event match {
+      case Event.Key(KeyEvent(KeyCode.Char('c'), modifiers, _)) if modifiers.contains(KeyModifier.Control) => Msg.Quit.some
+      case Event.Key(KeyEvent(KeyCode.Char('+') | KeyCode.Char('k') | KeyCode.Up, _, _)) => Msg.Increment.some
+      case Event.Key(KeyEvent(KeyCode.Char('-') | KeyCode.Char('j') | KeyCode.Down, _, _)) => Msg.Decrement.some
+      case Event.Key(KeyEvent(KeyCode.Char('q'), _, _)) => Msg.Quit.some
+      case _ => none[Msg]
+    }
+
+    override def update(count: Int, msg: Msg): (Int, Cmd[Msg]) = msg match {
+      case Msg.Increment => (count + 1, Cmd.none)
+      case Msg.Decrement => (count - 1, Cmd.none)
+      case Msg.Quit => (count, Cmd.exit)
+    }
+
+    override def view(count: Int): View[Int] =
+      View.of(Text.of(Line.raw("stui counter"), Line.raw(s"count: ${count.toString}"), Line.raw("+ / - to change, q to quit")))
+
+  }
+
+}
