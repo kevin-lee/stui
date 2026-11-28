@@ -6,7 +6,7 @@ import scala.scalajs.js.annotation.JSGlobal
 import scala.util.Try
 
 /** The members of Node's `process` the examples need, typed just enough (`process` is a global, so `@JSGlobal` keeps the examples
-  * module-kind-agnostic, the M2c recipe). `getBuiltinModule` (Node 22.3 and later) reaches `fs` without `require` or `import`, so the
+  * module-kind-agnostic, the M2c recipe). `getBuiltinModule` (Node 20.16, or 22.3 and later) reaches `fs` without `require` or `import`, so the
   * module kind stays free here as well.
   */
 @js.native
@@ -45,11 +45,15 @@ private trait NodeDirent extends js.Object {
 
 }
 
-/** The one field of `fs.Stats` the file browser reads. */
+/** The parts of `fs.Stats` the file browser reads. */
 @js.native
 private trait NodeStats extends js.Object {
 
   def size: Double = js.native
+
+  def isDirectory(): Boolean = js.native
+
+  def isFile(): Boolean = js.native
 
 }
 
@@ -81,9 +85,14 @@ object Platform {
       .left
       .map(Files.messageOf)
 
+  /* Each entry is classified by `statSync`, which follows symbolic links as `java.nio.file` does on the JVM and Native (a `Dirent`
+   * describes the link itself), and inside its own `Try`, so an entry that cannot be stated (a broken link, a permission error) is
+   * `Other` and the rest of the directory still lists. */
   private def entryOf(parent: String, dirent: NodeDirent): Files.Entry =
-    if (dirent.isDirectory()) Files.Entry(dirent.name, Files.EntryKind.Directory, 0L)
-    else if (dirent.isFile()) Files.Entry(dirent.name, Files.EntryKind.File, fs.statSync(Files.childOf(parent, dirent.name)).size.toLong)
-    else Files.Entry(dirent.name, Files.EntryKind.Other, 0L)
+    Try(fs.statSync(Files.childOf(parent, dirent.name))).toOption match {
+      case Some(stats) if stats.isDirectory() => Files.Entry(dirent.name, Files.EntryKind.Directory, 0L)
+      case Some(stats) if stats.isFile() => Files.Entry(dirent.name, Files.EntryKind.File, stats.size.toLong)
+      case _ => Files.Entry(dirent.name, Files.EntryKind.Other, 0L)
+    }
 
 }

@@ -5,8 +5,9 @@ import cats.derived.strict.*
 import cats.syntax.all.*
 import stui.app.{AppEnv, Cmd, StuiApp, View}
 import stui.core.buffer.Canvas
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier}
+import stui.core.event.{Event, KeyCode, KeyEvent}
 import stui.core.geometry.Rect
+import stui.core.internal.NonNegInts
 import stui.core.layout.{Axis, Constraint, Direction}
 import stui.core.spi.Subscription
 import stui.core.style.Style
@@ -20,8 +21,11 @@ import scala.util.Try
   * of the selected entry - a directory's children, or a file's size. The directory listing is an effect, so it runs as a `Cmd.task`
   * over the [[Listing]] function the application is given: the platforms pass `java.nio.file` (JVM, Native) or Node's `fs`, and the
   * simulator spec passes an in-memory tree. A tree widget is phase 2, so the listing is flat. Up / `k`, Down / `j`, Home, and End
-  * move, Enter / Right / `l` open a directory, Backspace / Left / `h` go to the parent, `r` reloads, `q` or Ctrl+C quit. Paths are
-  * POSIX paths.
+  * move, Enter / Right / `l` open a directory, Backspace / Left / `h` go to the parent (selecting the directory left), `r` reloads,
+  * `q` or Ctrl+C quit, each on a plain press ([[Keys]]). The selection is clamped to the entries in `update`. Paths are POSIX paths.
+  * The listing runs synchronously when the task starts, before the batch presents, which keeps the example short: a large or remote
+  * directory pauses input while it is read, and a real application would start the read on another thread or through an effect
+  * runtime (design doc 8).
   *
   * @author Kevin Lee
   * @since 2026-11-28
@@ -128,11 +132,20 @@ object Files {
       case None => (state.copy(preview = Vector.empty[String]), Cmd.none)
     }
 
+  /** The state with `list` as the selection, clamped to the entries at once, so a move's result never depends on whether a render ran
+    * between two keys.
+    */
+  private def selecting(state: State, list: Selection): State = {
+    val moved = state.copy(list = list)
+    val index = if (state.entries.isEmpty) none[Int] else list.selected.map(i => math.min(i.value, state.entries.length - 1))
+    moved.copy(list = list.select(index.map(i => NonNegInts.clamp(i.toLong))))
+  }
+
   private def key(listing: Listing, state: State, key: KeyEvent): (State, Cmd[Msg]) = key.code match {
-    case KeyCode.Up | KeyCode.Char('k') => previewed(listing, state.copy(list = state.list.selectPrevious))
-    case KeyCode.Down | KeyCode.Char('j') => previewed(listing, state.copy(list = state.list.selectNext))
-    case KeyCode.Home => previewed(listing, state.copy(list = state.list.selectFirst))
-    case KeyCode.End => previewed(listing, state.copy(list = state.list.selectLast))
+    case KeyCode.Up | KeyCode.Char('k') => previewed(listing, selecting(state, state.list.selectPrevious))
+    case KeyCode.Down | KeyCode.Char('j') => previewed(listing, selecting(state, state.list.selectNext))
+    case KeyCode.Home => previewed(listing, selecting(state, state.list.selectFirst))
+    case KeyCode.End => previewed(listing, selecting(state, state.list.selectLast))
     case KeyCode.Enter | KeyCode.Right | KeyCode.Char('l') =>
       selected(state) match {
         case Some(entry) if entry.kind === EntryKind.Directory => (state, listCmd(listing, childOf(state.cwd, entry.name)))
@@ -174,10 +187,9 @@ object Files {
       )
 
     override def onEvent(event: Event, state: State): Option[Msg] = event match {
-      case Event.Key(KeyEvent(KeyCode.Char('c'), modifiers, _)) if modifiers.contains(KeyModifier.Control) =>
-        Msg.Quit("interrupted").some
-      case Event.Key(KeyEvent(KeyCode.Char('q'), _, _)) => Msg.Quit("quit").some
-      case Event.Key(event) => Msg.Key(event).some
+      case Event.Key(key) if Keys.isControl(key, 'c') => Msg.Quit("interrupted").some
+      case Event.Key(key) if Keys.isPlainPress(key) && key.code === KeyCode.Char('q') => Msg.Quit("quit").some
+      case Event.Key(key) if Keys.isPlainPress(key) => Msg.Key(key).some
       case _ => none[Msg]
     }
 
@@ -185,7 +197,14 @@ object Files {
       case Msg.Quit(reason) => (state.copy(exit = reason.some), Cmd.exit)
       case Msg.Key(event) => key(listing, state, event)
       case Msg.Listed(path, Right(entries)) =>
-        previewed(listing, state.copy(cwd = path, entries = sorted(entries), list = Selection.first, error = none[String]))
+        val listed = sorted(entries)
+        /* going up selects the directory we came from, anything else starts at the first entry */
+        val from   =
+          if (parentOf(state.cwd).exists(_ === path))
+            normalize(state.cwd).split('/').lastOption.map(name => listed.indexWhere(_.name === name))
+          else none[Int]
+        val start  = from.filter(_ >= 0).fold(Selection.first)(i => Selection.at(NonNegInts.clamp(i.toLong)))
+        previewed(listing, state.copy(cwd = path, entries = listed, list = start, error = none[String]))
       case Msg.Listed(_, Left(message)) => (state.copy(error = message.some), Cmd.none)
       case Msg.Previewed(path, result) =>
         val current = selected(state).map(entry => childOf(state.cwd, entry.name))

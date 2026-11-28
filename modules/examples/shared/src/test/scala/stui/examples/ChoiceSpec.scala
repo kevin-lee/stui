@@ -31,6 +31,10 @@ object ChoiceSpec extends Properties {
       Assertions.eqv(parsed(" Agent "), Choice(Example.Agent, false, Vector.empty[String])),
     ),
     example("an unknown name runs the demo", Assertions.eqv(parsed("unknown"), Choice(Example.Demo, false, Vector.empty[String]))),
+    example(
+      "the demo is inline only when inline comes first",
+      Assertions.eqv(parsed("x", "inline"), Choice(Example.Demo, false, Vector.empty[String])),
+    ),
   )
 
 }

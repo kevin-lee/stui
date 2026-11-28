@@ -7,7 +7,7 @@ import refined4s.types.numeric.NonNegInt
 import stui.app.{AppEnv, Simulator}
 import stui.core.buffer.Buffer
 import stui.core.capability.Capabilities
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier, KeyModifiers}
+import stui.core.event.{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifiers}
 import stui.core.geometry.{Position, Size}
 import stui.core.spi.ScreenMode
 import stui.testkit.{Assertions, ManualScheduler, Rendering}
@@ -169,6 +169,52 @@ object TodoSimulationSpec extends Properties {
           }
         )
       },
+    ),
+    example(
+      "Ctrl+D, Ctrl+A, and Alt+Q do nothing while browsing",
+      last(
+        run(
+          ctrl('d'),
+          ctrl('a'),
+          Event.key(KeyEvent.pressWith(KeyCode.Char('q'), KeyModifiers(KeyModifier.Alt))),
+        )
+      )(s =>
+        Result.all(
+          List(
+            Assertions.eqv(s.model.items.length, 3),
+            Assertions.eqv(s.model.mode, Todo.Mode.Browse),
+            Assertions.eqv(s.model.exit, none[String]),
+          )
+        )
+      ),
+    ),
+    example(
+      "a release is ignored",
+      last(run(Event.key(KeyEvent.of(KeyCode.Char('d'), KeyModifiers.empty, KeyEventKind.Release))))(s =>
+        Assertions.eqv(s.model.items.length, 3)
+      ),
+    ),
+    example(
+      "End then Up selects the same item in one batch as in two",
+      Result.all(
+        List(
+          last(
+            Simulator.run(Todo.app, env, Vector(Simulator.Step.events(key(KeyCode.End), key(KeyCode.Up))), ManualScheduler.of(0.millis))
+          )(s => Assertions.eqv(s.model.list.selected, NonNegInt(1).some)),
+          last(run(key(KeyCode.End), key(KeyCode.Up)))(s => Assertions.eqv(s.model.list.selected, NonNegInt(1).some)),
+        )
+      ),
+    ),
+    example(
+      "a title longer than the field is stored scrolled, so the caret stays in view",
+      last(run((char('a') +: (1 to 50).map(_ => char('x')))*))(s =>
+        Result.all(
+          List(
+            Result.assert(s.model.input.scroll.value > 0).log(s"scroll ${s.model.input.scroll.value.toString}"),
+            Result.assert(s.frame.cursor.exists(p => p.x.value <= 38)).log(s"cursor ${s.frame.cursor.show}"),
+          )
+        )
+      ),
     ),
   )
 

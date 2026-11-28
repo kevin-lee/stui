@@ -6,7 +6,7 @@ import cats.syntax.all.*
 import refined4s.types.numeric.NonNegInt
 import stui.app.{AppEnv, Cmd, StuiApp, View}
 import stui.core.buffer.Canvas
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier}
+import stui.core.event.{Event, KeyCode, KeyEvent}
 import stui.core.geometry.Rect
 import stui.core.internal.NonNegInts
 import stui.core.layout.{Axis, Constraint, Direction}
@@ -19,8 +19,10 @@ import stui.widgets.TextInputState.*
 
 /** A todo list (M3e, issue 37): list selection, editing through [[TextInput]], and state that survives the corrections the widgets
   * return. The application is modal. In browse mode Up / `k` and Down / `j` move, Home and End jump, Space toggles, `a` adds, `e`
-  * edits, `d` deletes, and `q` quits. In add or edit mode the keys edit the title, Enter saves, and Escape cancels, so `q` is text
-  * there. Ctrl+C quits in every mode, and a paste goes into the title.
+  * edits, `d` deletes, and `q` quits, each only as a plain press (no Control, Alt, Super, Hyper, or Meta, [[Keys]]). In add or edit
+  * mode the keys edit the title, Enter saves, and Escape cancels, so `q` is text there. Ctrl+C quits in every mode, a release is
+  * ignored, and a paste goes into the title. The selection is clamped to the items in `update`, so a move does not depend on how keys
+  * fall into batches.
   *
   * @author Kevin Lee
   * @since 2026-11-28
@@ -81,11 +83,23 @@ object Todo {
   private def modified(items: Vector[Item], index: Int)(f: Item => Item): Vector[Item] =
     items.zipWithIndex.map { case (item, i) => if (i === index) f(item) else item }
 
-  private def browse(state: State, key: KeyEvent): State = key.code match {
-    case KeyCode.Up | KeyCode.Char('k') => state.copy(list = state.list.selectPrevious)
-    case KeyCode.Down | KeyCode.Char('j') => state.copy(list = state.list.selectNext)
-    case KeyCode.Home => state.copy(list = state.list.selectFirst)
-    case KeyCode.End => state.copy(list = state.list.selectLast)
+  /** The state with `list` as the selection, clamped to the items at once, so a move's result never depends on whether a render ran
+    * between two keys (the render would clamp it anyway).
+    */
+  private def selecting(state: State, list: Selection): State = {
+    val moved = state.copy(list = list)
+    moved.copy(list = list.select(selectedIndex(moved).map(i => NonNegInts.clamp(i.toLong))))
+  }
+
+  /** Browse-mode commands act only on plain presses, so Ctrl+D or Alt+A never delete or add. */
+  private def browse(state: State, key: KeyEvent): State =
+    if (Keys.isPlainPress(key)) browseKey(state, key) else state
+
+  private def browseKey(state: State, key: KeyEvent): State = key.code match {
+    case KeyCode.Up | KeyCode.Char('k') => selecting(state, state.list.selectPrevious)
+    case KeyCode.Down | KeyCode.Char('j') => selecting(state, state.list.selectNext)
+    case KeyCode.Home => selecting(state, state.list.selectFirst)
+    case KeyCode.End => selecting(state, state.list.selectLast)
     case KeyCode.Char(' ') =>
       selectedIndex(state).fold(state)(i => state.copy(items = modified(state.items, i)(item => item.copy(done = !item.done))))
     case KeyCode.Char('a') => state.copy(mode = Mode.Adding, input = TextInputState.empty)
@@ -95,7 +109,8 @@ object Todo {
         .fold(state) {
           case (i, item) => state.copy(mode = Mode.Editing(NonNegInts.clamp(i.toLong)), input = TextInputState.of(item.title))
         }
-    case KeyCode.Char('d') => selectedIndex(state).fold(state)(i => state.copy(items = state.items.patch(i, Nil, 1)))
+    case KeyCode.Char('d') =>
+      selectedIndex(state).fold(state)(i => selecting(state.copy(items = state.items.patch(i, Nil, 1)), state.list))
     case _ => state
   }
 
@@ -116,8 +131,6 @@ object Todo {
     case KeyCode.Escape => state.copy(mode = Mode.Browse, input = TextInputState.empty)
     case _ => state.input.onKey(key).fold(state)(input => state.copy(input = input))
   }
-
-  private def isCtrlC(key: KeyEvent): Boolean = key.code === KeyCode.Char('c') && key.modifiers.contains(KeyModifier.Control)
 
   private def render(area: Rect, canvas: Canvas, state: State): State = {
     val set                           = BorderSet.forCapabilities(state.env.capabilities)
@@ -156,9 +169,10 @@ object Todo {
     override def init(env: AppEnv): (State, Cmd[Msg]) = (State.initial(env), Cmd.none)
 
     override def onEvent(event: Event, state: State): Option[Msg] = event match {
-      case Event.Key(key) if isCtrlC(key) => Msg.Quit("interrupted").some
-      case Event.Key(KeyEvent(KeyCode.Char('q'), _, _)) if state.mode === Mode.Browse => Msg.Quit("quit").some
-      case Event.Key(key) => Msg.Key(key).some
+      case Event.Key(key) if Keys.isControl(key, 'c') => Msg.Quit("interrupted").some
+      case Event.Key(key) if state.mode === Mode.Browse && Keys.isPlainPress(key) && key.code === KeyCode.Char('q') =>
+        Msg.Quit("quit").some
+      case Event.Key(key) if Keys.isPress(key) => Msg.Key(key).some
       case Event.Paste(text) => Msg.Paste(text).some
       case _ => none[Msg]
     }

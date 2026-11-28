@@ -7,6 +7,7 @@ import stui.examples.Files.{Entry, EntryKind}
 import stui.testkit.Assertions
 
 import scala.scalajs.js
+import scala.util.Try
 
 /** The `fs` calls this spec makes to build and remove its fixture. */
 @js.native
@@ -19,6 +20,8 @@ private trait FixtureFs extends js.Object {
   def writeFileSync(path: String, data: String): Unit = js.native
 
   def rmSync(path: String, options: js.Object): Unit = js.native
+
+  def symlinkSync(target: String, path: String): Unit = js.native
 
 }
 
@@ -45,23 +48,32 @@ object PlatformListingSpec extends Properties {
   @SuppressWarnings(Array("org.wartremover.warts.AsInstanceOf"))
   private lazy val os: FixtureOs = DemoProcess.getBuiltinModule("os").asInstanceOf[FixtureOs] // scalafix:ok DisableSyntax.asInstanceOf
 
-  /* the fixture: a directory, a five-byte file, and nothing else, removed afterwards */
+  /* the fixture: a directory, a five-byte file, a link to each, and a broken link, removed afterwards even when the check throws */
   private def withFixture(check: String => Result): Result = {
     val root   = fs.mkdtempSync(Files.childOf(os.tmpdir(), "stui-listing-"))
     fs.mkdirSync(Files.childOf(root, "sub")): Unit
     fs.writeFileSync(Files.childOf(root, "f.txt"), "hello")
-    val result = check(root)
+    fs.symlinkSync(Files.childOf(root, "sub"), Files.childOf(root, "ld"))
+    fs.symlinkSync(Files.childOf(root, "f.txt"), Files.childOf(root, "lf"))
+    fs.symlinkSync(Files.childOf(root, "nope"), Files.childOf(root, "broken"))
+    val result = Try(check(root))
     fs.rmSync(root, js.Dynamic.literal(recursive = true, force = true))
-    result
+    result.fold(error => Result.failure.log(s"the check threw ${error.toString}"), identity)
   }
 
   override def tests: List[Test] = List(
     example(
-      "a directory lists its entries with their kinds and sizes",
+      "a directory lists its entries with their kinds and sizes, links followed and a broken link as other",
       withFixture(root =>
         Assertions.eqv(
           Platform.listing(root).map(Files.sorted),
-          Vector(Entry("sub", EntryKind.Directory, 0L), Entry("f.txt", EntryKind.File, 5L)).asRight[String],
+          Vector(
+            Entry("ld", EntryKind.Directory, 0L),
+            Entry("sub", EntryKind.Directory, 0L),
+            Entry("broken", EntryKind.Other, 0L),
+            Entry("f.txt", EntryKind.File, 5L),
+            Entry("lf", EntryKind.File, 5L),
+          ).asRight[String],
         )
       ),
     ),

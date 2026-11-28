@@ -49,7 +49,12 @@ object KnownDivergences {
     /* JDK 21 ships Unicode 15.0 data: GB9c (Indic conjuncts, Unicode 15.1) is not implemented, so the conjunct lines 748-753 and 757-766
      * (Devanagari, Gujarati, Myanmar, Balinese, Khmer) break at every virama, and line 745 (U+2701 ZWJ U+2701) differs on GB11 because
      * the JDK's Extended_Pictographic data for U+2701 UPPER BLADE SCISSORS predates ours. */
-    ("BreakIterator", "15.0") -> Set(745, 748, 749, 750, 751, 752, 753, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766)
+    ("BreakIterator", "15.0")  -> Set(745, 748, 749, 750, 751, 752, 753, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766),
+    /* Node built against ICU 79 (Unicode 18.0, for example Homebrew's node@24 linking the system icu4c) keeps a Devanagari virama
+     * (U+094D) that follows no consonant together with the consonant after it, where Unicode 17.0's GB9c breaks: lines 145 and 146
+     * (a leading virama, with and without U+0308) and 755 and 756 (`a` or `?` before the virama). Until the M4 regeneration to
+     * Unicode 18.0 these are expected; the official Node 24 binaries still bundle Unicode 17.0 and agree everywhere (M3e review). */
+    ("Intl.Segmenter", "18.0") -> Set(145, 146, 755, 756),
   )
 
   def oracle(name: String, unicodeVersion: String): Set[Int] = oracles.getOrElse((name, unicodeVersion), Set.empty[Int])

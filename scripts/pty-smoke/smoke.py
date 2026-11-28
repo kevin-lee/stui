@@ -16,7 +16,8 @@ SSH_CONNECTION so the demo's probe waits its ssh deadline (1 s) and a slow CI ru
 
 Usage:
     python3 scripts/pty-smoke/smoke.py [--probe none|legacy|kitty] [--exit q|ctrl-c|crash|sigterm] [--cols 80] [--rows 30]
-                                       [--timeout 60] [--marker "stui M2c demo"] [--press 2] -- <command...>
+                                       [--timeout 60] [--marker "stui M2c demo"] [--press 2] [--wait 0.5]
+                                       [--expect TEXT] [--expect-mode alternate|inline] -- <command...>
 
 Exits 0 when every check passes, 1 otherwise with a [FAIL] line per failed check.
 """
@@ -73,6 +74,10 @@ def main():
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for the marker and for the exit")
     parser.add_argument("--marker", default="stui M2c demo", help="text that must appear in the stripped output")
     parser.add_argument("--press", default="2", help="the key sent after the marker")
+    parser.add_argument("--wait", type=float, default=0.5, help="seconds to read output after the key")
+    parser.add_argument("--expect", default=None, help="text that must appear in the stripped output after the key")
+    parser.add_argument("--expect-mode", choices=["alternate", "inline"], default=None,
+                        help="the screen mode the command must enter (the alternate screen or none)")
     parser.add_argument("command", nargs="+", help="the demo command, after --")
     args = parser.parse_args()
 
@@ -133,7 +138,13 @@ def main():
             pass
 
     send(args.press.encode("utf-8"))
-    pump(0.5)
+    pump(args.wait)
+    if args.expect is not None:
+        report(f"{args.expect!r} appeared after the key", args.expect in stripped(buf), "not in the output")
+    if args.expect_mode is not None:
+        entered = ALTERNATE_ENTER in buf
+        report(f"the {args.expect_mode} screen mode was used", entered == (args.expect_mode == "alternate"),
+               f"alternate screen entered: {entered}")
 
     # 4. the exit path
     if args.exit == "q":

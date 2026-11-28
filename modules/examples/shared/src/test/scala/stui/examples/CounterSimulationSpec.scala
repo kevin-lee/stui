@@ -7,7 +7,7 @@ import refined4s.types.numeric.NonNegInt
 import stui.app.{AppEnv, Simulator}
 import stui.core.buffer.Buffer
 import stui.core.capability.Capabilities
-import stui.core.event.{Event, KeyCode, KeyEvent, KeyModifier, KeyModifiers}
+import stui.core.event.{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier, KeyModifiers}
 import stui.core.geometry.Size
 import stui.core.spi.ScreenMode
 import stui.testkit.{Assertions, ManualScheduler}
@@ -68,6 +68,15 @@ object CounterSimulationSpec extends Properties {
       for {
         keys <- counterKey.list(Range.linear(0, 20)).forAll
       } yield last(run(keys*))(s => Assertions.eqv(s.model, keys.map(delta).sum)),
+    ),
+    example(
+      "Ctrl+K and a released + do not count",
+      last(
+        run(
+          Event.key(KeyEvent.pressWith(KeyCode.Char('k'), KeyModifiers(KeyModifier.Control))),
+          Event.key(KeyEvent.of(KeyCode.Char('+'), KeyModifiers.empty, KeyEventKind.Release)),
+        )
+      )(s => Assertions.eqv(s.model, 0)),
     ),
   )
 
