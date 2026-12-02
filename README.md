@@ -11,9 +11,9 @@ sbt 1 (with the Scala.js or Scala Native plugin, `%%%` picks the platform's arti
 
 ```scala
 libraryDependencies ++= List(
-  "io.kevinlee" %%% "stui-app"     % "0.1.0",
-  "io.kevinlee" %%% "stui-widgets" % "0.1.0",
-  "io.kevinlee" %%% "stui-testkit" % "0.1.0" % Test,
+  "io.kevinlee" %%% "stui-app"     % "0.1.1",
+  "io.kevinlee" %%% "stui-widgets" % "0.1.1",
+  "io.kevinlee" %%% "stui-testkit" % "0.1.1" % Test,
 )
 ```
 
@@ -21,9 +21,9 @@ sbt 2 (`%%` picks the platform's artifact from the project's `platform` setting)
 
 ```scala
 libraryDependencies ++= List(
-  "io.kevinlee" %% "stui-app"     % "0.1.0",
-  "io.kevinlee" %% "stui-widgets" % "0.1.0",
-  "io.kevinlee" %% "stui-testkit" % "0.1.0" % Test,
+  "io.kevinlee" %% "stui-app"     % "0.1.1",
+  "io.kevinlee" %% "stui-widgets" % "0.1.1",
+  "io.kevinlee" %% "stui-testkit" % "0.1.1" % Test,
 )
 ```
 
