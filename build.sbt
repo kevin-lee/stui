@@ -63,6 +63,8 @@ lazy val stui = (project in file("."))
 
 lazy val unicode       = module("stui-unicode", crossProject(JVMPlatform, JSPlatform, NativePlatform))
   .settings(description := "STUI - Unicode text segmentation and display width for terminals")
+  /* The tables come from the Unicode Character Database, whose licence asks for its notice with all copies (issue 65). */
+  .settings(licenseInJars("LICENSE-UNICODE"))
 lazy val unicodeJvm    = unicode.jvm
 lazy val unicodeJs     = unicode.js.settings(jsSettings)
 lazy val unicodeNative = unicode.native.settings(nativeSettings)
@@ -239,3 +241,14 @@ def module(projectName: String, crossProject: CrossProject.Builder): CrossProjec
           .filterNot(option => option.contains("wartremover") || option.contains("import")),
       libraryDependencies ++= libs.hedgehogLibs.value.map(_ % Test),
     )
+    /* The MIT licence asks for its notice in all copies (issue 65). */
+    .settings(licenseInJars("LICENSE"))
+
+/** Puts the licence file `fileName` of the repository root into the binary and source JARs as `META-INF/<fileName>`. */
+def licenseInJars(fileName: String): Seq[Setting[_]] = {
+  val mapping = Def.setting((LocalRootProject / baseDirectory).value / fileName -> s"META-INF/$fileName")
+  List(
+    Compile / packageBin / mappings += mapping.value,
+    Compile / packageSrc / mappings += mapping.value,
+  )
+}
