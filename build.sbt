@@ -3,10 +3,12 @@ import sbtcrossproject.CrossProject
 ThisBuild / organization     := props.Org
 ThisBuild / organizationName := "Kevin's Code"
 ThisBuild / scalaVersion     := props.Scala3Version
-ThisBuild / version          := props.Version
+/* No `version` here: sbt-ci-release (through sbt-dynver) takes it from the git tag, `v0.1.0` gives `0.1.0`, like refined4s, extras
+ * and effectie. */
 
-ThisBuild / licenses   := List(License.MIT)
-ThisBuild / developers := List(
+ThisBuild / description := "A cross-platform terminal user interface library for Scala 3 (JVM, Scala.js and Scala Native)"
+ThisBuild / licenses    := List(License.MIT)
+ThisBuild / developers  := List(
   Developer(
     props.GitHubUsername,
     "Kevin Lee",
@@ -14,8 +16,8 @@ ThisBuild / developers := List(
     url(s"https://github.com/${props.GitHubUsername}"),
   )
 )
-ThisBuild / homepage   := Some(url(s"https://github.com/${props.GitHubUsername}/${props.RepoName}"))
-ThisBuild / scmInfo    :=
+ThisBuild / homepage    := Some(url(s"https://github.com/${props.GitHubUsername}/${props.RepoName}"))
+ThisBuild / scmInfo     :=
   Some(
     ScmInfo(
       url(s"https://github.com/${props.GitHubUsername}/${props.RepoName}"),
@@ -29,6 +31,7 @@ ThisBuild / scalafixDependencies += "com.github.xuwei-k" %% "scalafix-rules" % p
 ThisBuild / scalafixConfig                               := Some(file(".scalafix.conf"))
 
 lazy val stui = (project in file("."))
+  .enablePlugins(DevOopsGitHubReleasePlugin)
   .settings(name := props.ProjectName)
   .settings(noPublish)
   .settings(noDoc)
@@ -57,11 +60,13 @@ lazy val stui = (project in file("."))
   )
 
 lazy val unicode       = module("stui-unicode", crossProject(JVMPlatform, JSPlatform, NativePlatform))
+  .settings(description := "STUI - Unicode text segmentation and display width for terminals")
 lazy val unicodeJvm    = unicode.jvm
 lazy val unicodeJs     = unicode.js.settings(jsSettings)
 lazy val unicodeNative = unicode.native.settings(nativeSettings)
 
 lazy val core       = module("stui-core", crossProject(JVMPlatform, JSPlatform, NativePlatform))
+  .settings(description := "STUI - Core data types: geometry, style, cells, buffers, layout and the widget type class")
   .settings(
     /* kittens' coproduct derivation needs more inlining depth than the compiler's default (32) for enums above about 22 variants,
      * and `KeyCode` has 26. The limit applies only where the `derives` clause is compiled, so users of the published instances do not
@@ -81,6 +86,7 @@ lazy val coreJs     = core.js.settings(jsSettings)
 lazy val coreNative = core.native.settings(nativeSettings)
 
 lazy val testkit       = module("stui-testkit", crossProject(JVMPlatform, JSPlatform, NativePlatform))
+  .settings(description := "STUI - Test kit: test backend, terminal model, manual clock and scheduler, hedgehog generators and laws")
   .settings(
     libraryDependencies ++= libs.hedgehogLibsForTestkit.value ++ List(libs.hedgehogExtraRefined4s.value)
   )
@@ -90,12 +96,14 @@ lazy val testkitJs     = testkit.js.settings(jsSettings)
 lazy val testkitNative = testkit.native.settings(nativeSettings)
 
 lazy val widgets       = module("stui-widgets", crossProject(JVMPlatform, JSPlatform, NativePlatform))
+  .settings(description := "STUI - Widgets: paragraph, list, tabs, table, gauge, scrollbar, text input and more")
   .dependsOn(core, testkit % Test)
 lazy val widgetsJvm    = widgets.jvm
 lazy val widgetsJs     = widgets.js.settings(jsSettings)
 lazy val widgetsNative = widgets.native.settings(nativeSettings)
 
 lazy val terminal       = module("stui-terminal", crossProject(JVMPlatform, JSPlatform, NativePlatform))
+  .settings(description := "STUI - Terminal backends for the JVM, Node.js and Scala Native")
   .dependsOn(core, testkit % Test)
 lazy val terminalJvm    = terminal
   .jvm
@@ -106,6 +114,7 @@ lazy val terminalJs     = terminal.js.settings(jsSettings)
 lazy val terminalNative = terminal.native.settings(nativeSettings)
 
 lazy val app       = module("stui-app", crossProject(JVMPlatform, JSPlatform, NativePlatform))
+  .settings(description := "STUI - The Elm-style application runtime and the simulator")
   .dependsOn(core, terminal, testkit % Test)
 lazy val appJvm    = app.jvm
 lazy val appJs     = app.js.settings(jsSettings)
@@ -147,8 +156,6 @@ lazy val props =
     val RepoName    = "stui"
 
     val Scala3Version = "3.3.8"
-
-    val Version = "0.1.0-SNAPSHOT"
 
     val Refined4sVersion = "1.21.0"
 

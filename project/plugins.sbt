@@ -8,4 +8,11 @@ addSbtPlugin("org.scalameta"   % "sbt-scalafmt"    % "2.6.2")
 addSbtPlugin("ch.epfl.scala"   % "sbt-scalafix"    % "0.14.7")
 addSbtPlugin("org.wartremover" % "sbt-wartremover" % "3.6.1")
 
-addSbtPlugin("io.kevinlee" % "sbt-devoops-starter" % "3.9.0")
+addSbtPlugin("com.github.sbt" % "sbt-ci-release" % "1.12.1")
+
+val sbtDevOopsVersion     = "3.9.0"
+addSbtPlugin("io.kevinlee" % "sbt-devoops-scala"     % sbtDevOopsVersion)
+addSbtPlugin("io.kevinlee" % "sbt-devoops-sbt-extra" % sbtDevOopsVersion)
+addSbtPlugin("io.kevinlee" % "sbt-devoops-github"    % sbtDevOopsVersion)
+
+addSbtPlugin("io.kevinlee" % "sbt-devoops-starter" % sbtDevOopsVersion)
