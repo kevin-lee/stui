@@ -6,9 +6,11 @@ ThisBuild / scalaVersion     := props.Scala3Version
 /* No `version` here: sbt-ci-release (through sbt-dynver) takes it from the git tag, `v0.1.0` gives `0.1.0`, like refined4s, extras
  * and effectie. */
 
-ThisBuild / description := "A cross-platform terminal user interface library for Scala 3 (JVM, Scala.js and Scala Native)"
-ThisBuild / licenses    := List(License.MIT)
-ThisBuild / developers  := List(
+ThisBuild / description   := "A cross-platform terminal user interface library for Scala 3 (JVM, Scala.js and Scala Native)"
+ThisBuild / licenses      := List(License.MIT)
+/* Early SemVer: in 0.x, a minor version change (0.1 to 0.2) may break binary compatibility, a patch version change may not. */
+ThisBuild / versionScheme := Some("early-semver")
+ThisBuild / developers    := List(
   Developer(
     props.GitHubUsername,
     "Kevin Lee",
@@ -16,8 +18,8 @@ ThisBuild / developers  := List(
     url(s"https://github.com/${props.GitHubUsername}"),
   )
 )
-ThisBuild / homepage    := Some(url(s"https://github.com/${props.GitHubUsername}/${props.RepoName}"))
-ThisBuild / scmInfo     :=
+ThisBuild / homepage      := Some(url(s"https://github.com/${props.GitHubUsername}/${props.RepoName}"))
+ThisBuild / scmInfo       :=
   Some(
     ScmInfo(
       url(s"https://github.com/${props.GitHubUsername}/${props.RepoName}"),
