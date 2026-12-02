@@ -1,6 +1,41 @@
 # stui
 STUI (Scala Terminal User Interface) is a TUI library for Scala. It is pronounced as STOO-ee (phonetic spelling: /stˈuː.i/).
 
+STUI is in 0.x. The API can change in any 0.x release before 1.0.
+
+## Getting STUI
+
+STUI is published for the JVM, Scala.js and Scala Native, for Scala 3. Add the modules you need.
+
+sbt 1 (with the Scala.js or Scala Native plugin, `%%%` picks the platform's artifact):
+
+```scala
+libraryDependencies ++= List(
+  "io.kevinlee" %%% "stui-app"     % "0.1.0",
+  "io.kevinlee" %%% "stui-widgets" % "0.1.0",
+  "io.kevinlee" %%% "stui-testkit" % "0.1.0" % Test,
+)
+```
+
+sbt 2 (`%%` picks the platform's artifact from the project's `platform` setting):
+
+```scala
+libraryDependencies ++= List(
+  "io.kevinlee" %% "stui-app"     % "0.1.0",
+  "io.kevinlee" %% "stui-widgets" % "0.1.0",
+  "io.kevinlee" %% "stui-testkit" % "0.1.0" % Test,
+)
+```
+
+| Module | Contents |
+|---|---|
+| `stui-unicode` | Grapheme cluster segmentation and display width |
+| `stui-core` | Geometry, styles, text, `Buffer` and diff, the `Widget` type class, layout, events |
+| `stui-widgets` | `Block`, `Paragraph`, `ScrollView`, `ListView`, `Table`, `Tabs`, `Gauge`, `Scrollbar`, `LogView`, `TextInput` |
+| `stui-terminal` | The ANSI writer, the input decoder, and the JVM, Scala Native and Node.js backends |
+| `stui-app` | The Elm Architecture (TEA) runtime and the headless `Simulator` |
+| `stui-testkit` | `TestBackend`, `ManualClock`, `ManualScheduler`, hedgehog generators and law suites |
+
 ## Example
 
 A counter as a complete application: the model is an `Int`, keys become messages in `onEvent`, `update` is pure, and `view` returns
